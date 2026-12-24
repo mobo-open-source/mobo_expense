@@ -36,6 +36,7 @@ void main() {
       () => expenseProvider.gettingSearchedExpense(
         any(),
         admin: any(named: 'admin'),
+        filter: any(named: 'filter'),
         reset: any(named: 'reset'),
       ),
     ).thenAnswer((_) async {});
@@ -72,7 +73,10 @@ void main() {
   testWidgets("Finding postjournal in Detail page in approved state", (
     WidgetTester tester,
   ) async {
-    when(() => expenseProvider.initialJournal()).thenAnswer((_) async {});
+    when(
+      () => expenseProvider.gettingPurchaseJournal(),
+    ).thenAnswer((_) async {});
+    when(() => expenseProvider.initialJournal()).thenAnswer((_) async => true);
     when(() => expenseProvider.changeErrorJournal(false)).thenAnswer((_) {});
     when(
       () => expenseProvider.selectedJournal,
@@ -109,7 +113,9 @@ void main() {
     await tester.tap(popupmenu);
     await tester.pump();
     await tester.pump(const Duration(seconds: 5));
-    expect(find.text("Delete"), findsOneWidget);
+    // Odoo refuses to delete an expense from this state
+    // (`hr.expense._unlink_except_approved`), so the menu must not offer it.
+    expect(find.text("Delete"), findsNothing);
     expect(find.text("Post Journal"), findsOneWidget);
     final journal = find.byKey(Key("journal_19"));
     expect(journal, findsOneWidget);
@@ -173,13 +179,15 @@ void main() {
     await tester.tap(popupmenu);
     await tester.pump();
     await tester.pump(const Duration(seconds: 5));
-    expect(find.text("Delete"), findsOneWidget);
+    // Odoo refuses to delete an expense from this state
+    // (`hr.expense._unlink_except_approved`), so the menu must not offer it.
+    expect(find.text("Delete"), findsNothing);
     expect(find.text("Refuse"), findsOneWidget);
     final refuse = find.byKey(Key("refuse"));
     expect(refuse, findsOneWidget);
     await tester.tap(refuse);
     await tester.pump();
-    expect(find.text("Submit refuse?"), findsOneWidget);
+    expect(find.text("Submit Refuse?"), findsOneWidget);
     final cancel = find.byKey(Key("fail"));
     expect(cancel, findsOneWidget);
     final success = find.byKey(Key("Success"));
@@ -240,7 +248,7 @@ void main() {
     await tester.tap(reset);
     await tester.pump();
     await tester.pump(const Duration(seconds: 5));
-    expect(find.text("Submit reset?"), findsOneWidget);
+    expect(find.text("Submit Reset?"), findsOneWidget);
     final cancel = find.byKey(Key("fail"));
     expect(cancel, findsOneWidget);
     final success = find.byKey(Key("Success"));

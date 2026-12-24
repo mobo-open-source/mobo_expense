@@ -19,6 +19,7 @@ class LoadingWidget extends StatelessWidget {
     this.reduceMotion = false,
     this.overlay = false,
     this.barrierDismissible = false,
+    this.center = true,
   });
 
   /// Optional message displayed under the loader (inline) or inside the card (overlay)
@@ -38,6 +39,11 @@ class LoadingWidget extends StatelessWidget {
 
   /// When true, renders the loader as an overlay with a dimmed background and card
   final bool overlay;
+
+  /// When false the animation is returned on its own, with no surrounding
+  /// [Center]. Use inside a [Row] — a button's label, for instance — where a
+  /// Center would greedily take the available width.
+  final bool center;
 
   /// If [overlay] is true, whether tapping outside should dismiss. This only
   /// affects semantics; the widget itself does not pop routes. Keep false for blocking overlays.
@@ -103,6 +109,9 @@ class LoadingWidget extends StatelessWidget {
   }
 
   Widget _buildLoader(Color resolvedColor, bool isDark) {
+    final hasMessage = message != null && message!.trim().isNotEmpty;
+    if (!center && !hasMessage) return _buildAnimated(resolvedColor, isDark);
+
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,

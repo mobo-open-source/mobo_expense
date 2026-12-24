@@ -114,7 +114,11 @@ class _SplashScreenState extends State<SplashScreen> {
     if (isAlreadyGetStaerted) {
       Navigator.pushAndRemoveUntil(
         context,
-        MaterialPageRoute(builder: (_) => const AppEntry()),
+        PageRouteBuilder(
+          transitionDuration: Duration.zero,
+          reverseTransitionDuration: Duration.zero,
+          pageBuilder: (_, _, _) => const AppEntry(),
+        ),
         (route) => false,
       );
     } else {

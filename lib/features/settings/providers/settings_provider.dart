@@ -30,6 +30,7 @@ class SettingsProvider extends ChangeNotifier {
   String _selectedLanguage = 'en_US';
   String _selectedCurrency = 'USD';
   String _selectedTimezone = 'UTC';
+  bool _currencyChosen = false;
 
   // Getters
   bool get isLoading => _isLoading;
@@ -54,6 +55,20 @@ class SettingsProvider extends ChangeNotifier {
 
   String get selectedLanguage => _selectedLanguage;
   String get selectedCurrency => _selectedCurrency;
+
+  /// Symbol of the currency picked in Settings, or null while the person has
+  /// not picked one (or its symbol isn't loaded), so callers fall back to the
+  /// record's / company's own currency.
+  String? get chosenCurrencySymbol {
+    if (!_currencyChosen) return null;
+    for (final c in _availableCurrencies) {
+      if (c['name'] == _selectedCurrency && c['symbol'] is String) {
+        return c['symbol'] as String;
+      }
+    }
+    return null;
+  }
+
   String get selectedTimezone => _selectedTimezone;
 
   Future<void> initialize() async {
@@ -73,6 +88,7 @@ class SettingsProvider extends ChangeNotifier {
       /// Load Language & Region settings
       _selectedLanguage = prefs.getString('selected_language') ?? 'en_US';
       _selectedCurrency = prefs.getString('selected_currency') ?? 'USD';
+      _currencyChosen = prefs.containsKey('selected_currency');
       _selectedTimezone = prefs.getString('selected_timezone') ?? 'UTC';
 
       /// Load cached data
@@ -356,6 +372,7 @@ class SettingsProvider extends ChangeNotifier {
   /// Update currency (local only)
   Future<void> updateCurrency(String value) async {
     _selectedCurrency = value;
+    _currencyChosen = true;
     await saveLocalSettings();
     notifyListeners();
   }

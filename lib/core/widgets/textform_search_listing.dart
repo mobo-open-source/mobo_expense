@@ -4,7 +4,9 @@ import 'package:intl/intl.dart';
 import 'package:mobo_expenses/provider/common_provider.dart';
 import 'package:provider/provider.dart';
 
-import '../constants/constants.dart';
+import '../theme/app_theme.dart';
+import '../../shared/widgets/forms/mobo_field_shell.dart';
+import '../../shared/widgets/pickers/mobo_date_picker.dart';
 
 Widget textFormSearchListingWidget({
   Widget? icon,
@@ -25,67 +27,82 @@ Widget textFormSearchListingWidget({
 }) {
   return Container(
     width: double.infinity,
-    padding: EdgeInsets.only(left: 10),
+    constraints: (isItNotes ?? false)
+        ? const BoxConstraints(minHeight: 50)
+        : const BoxConstraints(minHeight: 50, maxHeight: 50),
+    padding: const EdgeInsets.only(left: 16),
     decoration: BoxDecoration(
-      color: isDark ? Colors.grey[800] : MoboColor.white,
-      borderRadius: BorderRadius.circular(8),
+      color: isDark ? const Color(0xFF2C2C2C) : moboInputFill,
+      borderRadius: BorderRadius.circular(12),
       border: (isBorder ?? false)
-          ? Border.all(color: Colors.grey.shade300, width: 1)
+          ? Border.all(color: isDark ? moboDarkDivider : moboDivider, width: 1)
           : null,
     ),
 
     child: Row(
       children: [
-        icon ?? SizedBox.shrink(),
+        if (icon != null) ...[icon, const SizedBox(width: 12)],
         Expanded(
           child: TextFormField(
             controller: controller,
             readOnly: readOnly,
-            style: TextStyle(fontSize: 14),
+            cursorColor: AppTheme.primaryColor,
+            style: GoogleFonts.manrope(
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+              color: isDark ? Colors.white : Colors.black,
+            ),
+
+            // Flutter only closes the keyboard on an outside tap on desktop;
+            // on Android and iOS the field has to ask.
+            onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
             onChanged: (value) {
               if (!readOnly && isSearching && onSearchChanged != null) {
                 onSearchChanged(value);
               }
             },
             onTap: () async {
-              final commonProvider = context!.read<CommonProvider>();
-              if (readOnly) {
-                if (date == true) {
-                  if (controller!.text.isEmpty) {
-                    final date = DateTime.now();
-                    final dateString = "${date.day}-${date.month}-${date.year}";
+              // Only a read-only date field opens the picker. The provider and
+              // the context were read before this check, so tapping any other
+              // field — a description, a manager, a company — threw on
+              // `context!` for every caller that does not pass one.
+              if (!readOnly || date != true) return;
 
-                    final value = await chooseDateTime(
-                      context,
-                      "select date",
-                      dateString,
-                    );
-                    commonProvider.changeDate(controller, value!);
-                    return;
-                  }
+              final fieldContext = context;
+              if (fieldContext == null || controller == null) return;
 
-                  final value = await chooseDateTime(
-                    context,
-                    "select date",
-                    controller.text,
-                  );
-                  commonProvider.changeDate(controller, value!);
-                  return;
-                }
-              }
+              final now = DateTime.now();
+              final current = controller.text.isEmpty
+                  ? "${now.day}-${now.month}-${now.year}"
+                  : controller.text;
+
+              final value = await chooseDateTime(
+                fieldContext,
+                "select date",
+                current,
+              );
+              // Null means the picker was dismissed, which leaves the date be.
+              if (value == null) return;
+              if (!fieldContext.mounted) return;
+
+              fieldContext.read<CommonProvider>().changeDate(controller, value);
             },
             maxLines: isItNotes == null || isItNotes == false ? 1 : 3,
 
             decoration: InputDecoration(
-              focusedBorder: OutlineInputBorder(borderSide: BorderSide.none),
-
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide.none,
-              ),
-
+              isDense: true,
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              errorBorder: InputBorder.none,
+              focusedErrorBorder: InputBorder.none,
+              contentPadding: const EdgeInsets.symmetric(vertical: 12),
               hintText: hintText,
-              hintStyle: GoogleFonts.montserrat(fontSize: 12),
+              hintStyle: GoogleFonts.manrope(
+                fontSize: 14,
+                fontStyle: FontStyle.italic,
+                color: isDark ? Colors.grey[600] : Colors.grey[400],
+              ),
             ),
           ),
         ),
@@ -106,32 +123,12 @@ Future<String?> chooseDateTime(
   /// Convert existing string → DateTime
   DateTime initialDate = DateFormat("dd-MM-yyyy").parse(expenseDate);
 
-  final date = await showDatePicker(
-    context: context,
+  final date = await showMoboDatePicker(
+    context,
     initialDate: initialDate,
     firstDate: DateTime(2000),
     lastDate: DateTime(2050),
     helpText: "Select $title",
-    builder: (context, child) {
-      return Theme(
-        data: Theme.of(context).copyWith(
-          colorScheme: ColorScheme.light(
-            primary: MoboColor.redColor,
-            onPrimary: Colors.white,
-            surface: Colors.white,
-            onSurface: Colors.black87,
-          ),
-          datePickerTheme: DatePickerThemeData(
-            headerBackgroundColor: MoboColor.redColor,
-            headerForegroundColor: Colors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(28),
-            ),
-          ),
-        ),
-        child: child!,
-      );
-    },
   );
 
   if (date == null) return null;

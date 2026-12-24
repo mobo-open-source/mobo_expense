@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:lottie/lottie.dart';
 
+import 'list_empty_state.dart' show EmptyStateButton;
+
 class EmptyState extends StatelessWidget {
   final String title;
   final String? subtitle;
@@ -10,7 +12,13 @@ class EmptyState extends StatelessWidget {
   final IconData? icon;
   final String? actionLabel;
   final VoidCallback? onAction;
+
+  /// Two or more buttons, for a state that offers a real choice — "clear the
+  /// filters" *or* "try again". Takes the place of [actionLabel] when given.
+  final List<Widget>? actions;
+
   final EdgeInsetsGeometry padding;
+  final double lottieSize;
 
   const EmptyState({
     super.key,
@@ -20,7 +28,9 @@ class EmptyState extends StatelessWidget {
     this.icon,
     this.actionLabel,
     this.onAction,
+    this.actions,
     this.padding = const EdgeInsets.all(24),
+    this.lottieSize = 220,
   });
 
   @override
@@ -32,8 +42,8 @@ class EmptyState extends StatelessWidget {
     if (lottieAsset != null && lottieAsset!.isNotEmpty) {
       illustration = Lottie.asset(
         lottieAsset!,
-        width: 220,
-        height: 220,
+        width: lottieSize,
+        height: lottieSize,
         repeat: true,
         fit: BoxFit.contain,
         errorBuilder: (context, error, stack) {
@@ -77,21 +87,17 @@ class EmptyState extends StatelessWidget {
                 ),
               ),
             ],
-            if (actionLabel != null && onAction != null) ...[
+            if (actions != null && actions!.isNotEmpty) ...[
               const SizedBox(height: 16),
-              OutlinedButton(
-                onPressed: onAction,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: theme.colorScheme.primary,
-                  side: BorderSide(
-                    color: theme.colorScheme.primary.withOpacity(0.4),
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                child: Text(actionLabel!),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                alignment: WrapAlignment.center,
+                children: actions!,
               ),
+            ] else if (actionLabel != null && onAction != null) ...[
+              const SizedBox(height: 16),
+              EmptyStateButton(label: actionLabel!, onPressed: onAction),
             ],
           ],
         ),

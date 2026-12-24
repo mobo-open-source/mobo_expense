@@ -1,4 +1,7 @@
+import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/material.dart';
+import 'core/services/odoo_session_manager.dart';
+import 'core/network/device_user_agent.dart';
 import 'package:mobo_expenses/provider/auth_provider.dart';
 import 'package:mobo_expenses/provider/bottom_nav_provider.dart';
 import 'package:mobo_expenses/provider/common_provider.dart';
@@ -8,7 +11,6 @@ import 'package:mobo_expenses/provider/user_provider.dart';
 import 'package:mobo_expenses/services/common_service.dart';
 import 'package:mobo_expenses/services/expense_services.dart';
 import 'package:provider/provider.dart';
-
 import 'core/constants/app_theme.dart';
 import 'core/constants/keys/global_keys.dart';
 import 'core/providers/logout_view_model.dart';
@@ -22,10 +24,21 @@ import 'features/login/providers/login_provider.dart';
 import 'features/profile/providers/profile_provider.dart';
 import 'features/review/services/review_service.dart';
 import 'features/settings/providers/settings_provider.dart';
+import 'core/utils/responsive.dart';
 import 'features/splash_screen/splash_screen.dart';
 
 void main({bool isTest = false}) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // A call that fails because Odoo ended the session is already answered by
+  // the sign-out and the sign-in screen; it must not also surface as an
+  // unhandled exception from whichever screen made the call.
+  final previousOnError = PlatformDispatcher.instance.onError;
+  PlatformDispatcher.instance.onError = (error, stack) {
+    if (OdooSessionManager.isSessionEndedError(error)) return true;
+    return previousOnError?.call(error, stack) ?? false;
+  };
+  // Before the first request, so Odoo's Devices list names this phone.
+  await DeviceUserAgent.init();
 
   runApp(
     ValueListenableBuilder<int>(
@@ -88,8 +101,6 @@ class MyApp extends StatefulWidget {
 }
 
 class _MyAppState extends State<MyApp> {
-
-
   @override
   void initState() {
     super.initState();
@@ -100,6 +111,7 @@ class _MyAppState extends State<MyApp> {
       });
     });
   }
+
   /// This widget is the root of your application.
   @override
   Widget build(BuildContext context) {
@@ -117,6 +129,11 @@ class _MyAppState extends State<MyApp> {
             '/server_setup': (_) => const ServerSetupScreen(),
             '/home': (_) => const HomeScreen(),
           },
+
+          // Keeps a user's system font-size preference from breaking every
+          // fixed-height card and dialog in the app.
+          builder: (context, child) =>
+              MoboTextScaleClamp(child: child ?? const SizedBox.shrink()),
 
           home: SplashScreen(isTest: widget.isTest),
           onGenerateRoute: (settings) {

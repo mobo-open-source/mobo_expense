@@ -2,12 +2,163 @@ import 'dart:convert' show base64Decode;
 import 'package:intl/intl.dart';
 import 'package:mobo_expenses/model/company_expense_model.dart';
 import 'package:mobo_expenses/model/expense_attachment_model.dart';
+import 'package:mobo_expenses/model/expense_group.dart';
 import 'package:mobo_expenses/model/expense_model.dart';
 import 'package:mobo_expenses/model/journal_model.dart';
+import '../core/services/odoo_group_reader.dart';
 import '../core/services/odoo_session_manager.dart';
+import '../core/utils/odoo_compat.dart';
 import '../model/split_list_model.dart';
 
+/// Thrown by [ExpenseServices.addExpense] when the expense itself was created
+/// but its receipt could not be attached.
+///
+/// Reported separately from a plain `false` on purpose: the record exists, so
+/// telling the user "failed" sent them back to press Create again, and the
+/// second press made a duplicate.
+class ExpenseAttachmentUploadException implements Exception {
+  const ExpenseAttachmentUploadException(this.expenseId);
+
+  final int expenseId;
+
+  @override
+  String toString() =>
+      'Expense $expenseId was created but its receipt was not attached';
+}
+
 class ExpenseServices {
+  /// Restricts a domain to what the signed-in user may see in this app.
+  ///
+  /// A plain user only ever sees their own expenses. That is this app's rule
+  /// rather than Odoo's: a Team Approver's record rules would let them read
+  /// their team's expenses too, and the app deliberately shows them only their
+  /// own. An administrator sees everything.
+  ///
+  /// It lives here, on the way to the server, because the list, its count, the
+  /// group summaries and each group's records all have to agree. Keeping it at
+  /// the call sites is what let it slip: the restriction used to be dropped
+  /// the moment a filter was applied, so filtering *widened* what a user could
+  /// see.
+  static List<dynamic> scopeToViewer(
+    List<dynamic> domain, {
+    required bool isAdmin,
+    required int? uid,
+  }) {
+    if (isAdmin || uid == null) return domain;
+    return [
+      ['employee_id.user_id', '=', uid],
+      ...domain,
+    ];
+  }
+
+  /// Group summaries for the list, straight from Odoo's own group-by.
+  ///
+  /// [OdooGroupReader] makes the call, because the ORM's group-by API is not
+  /// the same on every release: 17 and 18 only have `read_group`, 19 deprecated
+  /// it for `formatted_read_group`, and 20 reused the `read_group` name for an
+  /// incompatible signature. Whichever it is, each group comes back with the
+  /// server's own count and summed amount, rather than counting whatever page
+  /// happens to be loaded, and its `__domain`, which is what
+  /// [gettingGroupExpenses] uses to fetch the group's records.
+  Future<List<ExpenseGroup>> gettingExpenseGroups({
+    required String groupByField,
+    required bool isAdmin,
+    List<dynamic> domain = const [],
+  }) async {
+    final client = await OdooSessionManager.getClient();
+    final userId = client?.sessionId?.userId;
+
+    // Date fields group by month unless told otherwise; saying so explicitly
+    // keeps the key in the result predictable across versions.
+    final groupSpec = groupByField == 'date' ? 'date:month' : groupByField;
+
+    final rows = await OdooGroupReader.read(
+      // Scoped before grouping, so a user grouping by employee sees one
+      // group — their own — rather than a row per colleague.
+      domain: scopeToViewer(domain, isAdmin: isAdmin, uid: userId),
+      groupBy: [groupSpec],
+      sums: const ['total_amount'],
+    );
+
+    return rows
+        .map(
+          (row) => ExpenseGroup.fromReadGroup(
+            row,
+            groupSpec: groupSpec,
+            field: groupByField,
+          ),
+        )
+        .toList();
+  }
+
+  /// The records inside one group, selected by the `__domain` Odoo handed back
+  /// with it.
+  Future<List<Expense>> gettingGroupExpenses({
+    required List<dynamic> domain,
+    int limit = 80,
+  }) async {
+    final session = await OdooSessionManager.getCurrentSession();
+
+    final res = await OdooSessionManager.callKwWithCompany({
+      'model': 'hr.expense',
+      'method': 'search_read',
+      'args': [],
+      'kwargs': {
+        'domain': domain,
+        'fields': expenseFields(
+          isOdoo19OrLater: session?.isOdooAtLeast(19) ?? false,
+        ),
+        'limit': limit,
+        'order': 'date desc',
+      },
+    });
+
+    return (res as List).map((e) => Expense.fromJson(e)).toList();
+  }
+
+  /// The `hr.expense` fields every list in this app reads, for the connected
+  /// server.
+  ///
+  /// Odoo 19 folded the expense report into the expense itself, so
+  /// `department_id`, `manager_id` and `split_expense_origin_id` exist only
+  /// there, while `sheet_id` exists only on 17 and 18. The untaxed amount is
+  /// named differently too: `untaxed_amount` on 19, `untaxed_amount_currency`
+  /// on 17 and 18.
+  ///
+  /// Naming a field the server does not have fails the whole `search_read`,
+  /// which is why this is chosen per version — and why the 17/18 path must not
+  /// fall back to asking for every field instead, as that is both slower and
+  /// fails outright the moment one of them is unreadable for the user.
+  static List<String> expenseFields({required bool isOdoo19OrLater}) => [
+    'employee_id',
+    'description',
+    'name',
+    'date',
+    'tax_ids',
+    'product_id',
+    'payment_mode',
+    'activity_ids',
+    'company_id',
+    'total_amount',
+    'tax_amount',
+    'state',
+    'message_main_attachment_id',
+    // Computed and unstored, but readable on 17, 18 and 19 alike; it is what
+    // hides Split for a fixed-price category.
+    'product_has_cost',
+    if (isOdoo19OrLater) ...[
+      'department_id',
+      'manager_id',
+      'split_expense_origin_id',
+      'untaxed_amount',
+      'currency_id',
+    ] else ...[
+      'sheet_id',
+      'untaxed_amount_currency',
+      'company_currency_id',
+    ],
+  ];
+
   ///search expense
   Future gettingSearchExpense(int id, {String typed = ''}) async {
     try {
@@ -79,13 +230,9 @@ class ExpenseServices {
     final client = await OdooSessionManager.getClient();
 
     final userId = client!.sessionId?.userId;
-    final List domain = [];
+    final List<dynamic> domain = [];
 
     if (filter.isEmpty) {
-      if (!isAdmin) {
-        domain.add(['employee_id.user_id', '=', userId]);
-      }
-
       if (!isApproved) {
         if (search.trim().isNotEmpty) {
           final amount = double.tryParse(search);
@@ -114,7 +261,7 @@ class ExpenseServices {
     final count = await OdooSessionManager.callKwWithCompany({
       'model': 'hr.expense',
       'method': 'search_count',
-      'args': [domain],
+      'args': [scopeToViewer(domain, isAdmin: isAdmin, uid: userId)],
       'kwargs': {},
     });
 
@@ -150,13 +297,9 @@ class ExpenseServices {
     final userId = client!.sessionId?.userId;
 
     try {
-      final List domain = [];
+      final List<dynamic> domain = [];
 
       if (filter.isEmpty) {
-        if (!isAdmin) {
-          domain.add(['employee_id.user_id', '=', userId]);
-        }
-
         if (!isApproved) {
           if (search.trim().isNotEmpty) {
             final amount = double.tryParse(search);
@@ -197,50 +340,15 @@ class ExpenseServices {
 
       final session = await OdooSessionManager.getCurrentSession();
 
-      final version = await session!.odooSession.serverVersion;
-
-      if (version.contains('18') || version.contains('17')) {
-        var res = await await OdooSessionManager.callKwWithCompany({
-          'model': 'hr.expense',
-          'method': 'search_read',
-          'args': [],
-          'kwargs': {
-            'domain': domain,
-            'limit': limit,
-            'offset': offset,
-            'order': 'date desc',
-          },
-        });
-        final list = res as List;
-        return list.map((e) => Expense.fromJson(e)).toList();
-      }
-
       final res = await OdooSessionManager.callKwWithCompany({
         'model': 'hr.expense',
         'method': 'search_read',
         'args': [],
         'kwargs': {
-          'domain': domain,
-          'fields': [
-            'employee_id',
-            'description',
-            'name',
-            'date',
-            'tax_ids',
-            'product_id',
-            "payment_mode",
-            "activity_ids",
-            "company_id",
-            "total_amount",
-            "state",
-            "department_id",
-            'manager_id',
-            'tax_amount',
-            'untaxed_amount',
-            'manager_id',
-            'message_main_attachment_id',
-            'split_expense_origin_id',
-          ],
+          'domain': scopeToViewer(domain, isAdmin: isAdmin, uid: userId),
+          'fields': expenseFields(
+            isOdoo19OrLater: session?.isOdooAtLeast(19) ?? false,
+          ),
           'limit': limit,
           'offset': offset,
           'order': 'date desc',
@@ -249,7 +357,12 @@ class ExpenseServices {
 
       final list = res as List;
       return list.map((e) => Expense.fromJson(e)).toList();
-    } catch (e) {}
+    } catch (e) {
+      // Never swallowed into a null: the caller assigns this straight to a
+      // non-nullable list, so a failed filter used to surface as a type error
+      // rather than as the failure it was.
+      rethrow;
+    }
   }
 
   ///getting expense
@@ -257,47 +370,11 @@ class ExpenseServices {
     try {
       final session = await OdooSessionManager.getCurrentSession();
 
-      final version = session!.odooSession.serverVersion;
-
       final client = await OdooSessionManager.getClient();
 
       final id = client!.sessionId?.userId;
 
-      if (version.contains('18') || version.contains('17')) {
-        var res = await OdooSessionManager.callKwWithCompany({
-          'model': 'hr.expense',
-          'method': 'search_read',
-          'args': [],
-          'kwargs': {
-            'domain': [
-              ['employee_id.user_id', '=', id],
-            ],
-            'fields': [
-              'employee_id',
-              'description',
-              'name',
-              'date',
-              'tax_ids',
-              'product_id',
-              "payment_mode",
-              "activity_ids",
-              "company_id",
-              "total_amount",
-              "state",
-
-              'tax_amount',
-              'untaxed_amount_currency',
-              'message_main_attachment_id',
-            ],
-          },
-        });
-        final list = List<Map<String, dynamic>>.from(res as List);
-        final expenseList = list.map((item) => Expense.fromJson(item)).toList();
-
-        return expenseList;
-      }
-
-      var res = await OdooSessionManager.callKwWithCompany({
+      final res = await OdooSessionManager.callKwWithCompany({
         'model': 'hr.expense',
         'method': 'search_read',
         'args': [],
@@ -305,33 +382,14 @@ class ExpenseServices {
           'domain': [
             ['employee_id.user_id', '=', id],
           ],
-          'fields': [
-            'employee_id',
-            'description',
-            'name',
-            'date',
-            'tax_ids',
-            'product_id',
-            "payment_mode",
-            "activity_ids",
-            "company_id",
-            "total_amount",
-            "state",
-            "department_id",
-            'manager_id',
-            'tax_amount',
-            'untaxed_amount',
-            'manager_id',
-            'message_main_attachment_id',
-            'split_expense_origin_id',
-          ],
+          'fields': expenseFields(
+            isOdoo19OrLater: session?.isOdooAtLeast(19) ?? false,
+          ),
         },
       });
 
       final list = List<Map<String, dynamic>>.from(res as List);
-      final expenseList = list.map((item) => Expense.fromJson(item)).toList();
-
-      return expenseList;
+      return list.map((item) => Expense.fromJson(item)).toList();
     } catch (e) {
       rethrow;
     }
@@ -474,8 +532,7 @@ class ExpenseServices {
   Future<List<CompanyExpenseModel>> getTotalCompany() async {
     try {
       final session = await OdooSessionManager.getCurrentSession();
-      final version = session!.odooSession.serverVersion;
-      final bool isOdoo18 = version.contains('18') || version.contains('17');
+      final bool isOdoo18 = !session!.isOdooAtLeast(19);
 
       /// Fetch expenses
       final res = await OdooSessionManager.callKwWithCompany({
@@ -562,9 +619,35 @@ class ExpenseServices {
     return map;
   }
 
+  /// The `ir.attachment` values that store [attachment]'s content against an
+  /// expense, with the content under the field this release takes — see
+  /// [OdooCompat.attachmentContentField] for why sending `datas` to Odoo 20
+  /// silently stores an empty file.
+  ///
+  /// [withFileSize] is for an update, which has always sent the size along;
+  /// Odoo 20 computes it and drops it from a write, so it is left off there.
+  static Map<String, dynamic> attachmentValues(
+    OdooCompat compat,
+    ExpenseAttachmentModel attachment, {
+    required int expenseId,
+    bool withFileSize = false,
+  }) => {
+    'name': attachment.name,
+    compat.attachmentContentField: attachment.datas,
+    'mimetype': attachment.mimetype,
+    'res_model': 'hr.expense',
+    'type': 'binary',
+    'res_id': expenseId,
+    if (withFileSize &&
+        compat.attachmentAcceptsFileSize &&
+        attachment.datas != null)
+      'file_size': base64Decode(attachment.datas!).length,
+  };
+
   /// fetching attachment of expense
   getAttachmentOfExpense(int id) async {
     try {
+      final compat = await OdooCompat.current();
       var result = await OdooSessionManager.callKwWithCompany({
         'model': 'ir.attachment',
         'method': 'search_read',
@@ -574,7 +657,13 @@ class ExpenseServices {
             ['res_model', '=', 'hr.expense'],
             ['res_id', '=', id],
           ],
-          'fields': ['id', 'name', 'mimetype', 'datas', 'file_size'],
+          'fields': [
+            'id',
+            'name',
+            'mimetype',
+            compat.attachmentContentField,
+            'file_size',
+          ],
         },
       });
 
@@ -600,20 +689,12 @@ class ExpenseServices {
     int? attachmentId,
   }) async {
     try {
+      final compat = await OdooCompat.current();
       if (attachmentId == null) {
         final res = await OdooSessionManager.callKwWithCompany({
           'model': 'ir.attachment',
           'method': 'create',
-          'args': [
-            {
-              'name': attachment.name,
-              'datas': attachment.datas,
-              'mimetype': attachment.mimetype,
-              'res_model': 'hr.expense',
-              'type': 'binary',
-              'res_id': expense.id,
-            },
-          ],
+          'args': [attachmentValues(compat, attachment, expenseId: expense.id)],
           'kwargs': [],
         });
         await updateExpense(expense);
@@ -625,15 +706,12 @@ class ExpenseServices {
           'method': 'write',
           'args': [
             [attachmentId],
-            {
-              'name': attachment.name,
-              'datas': attachment.datas,
-              'mimetype': attachment.mimetype,
-              'type': 'binary',
-              'file_size': base64Decode(attachment.datas!).length,
-              'res_model': 'hr.expense',
-              'res_id': expense.id,
-            },
+            attachmentValues(
+              compat,
+              attachment,
+              expenseId: expense.id,
+              withFileSize: true,
+            ),
           ],
           'kwargs': [],
         });
@@ -646,7 +724,7 @@ class ExpenseServices {
   ///update expense details
   updateExpense(Expense expense) async {
     try {
-      final date = expense.date!.split('-');
+      final date = expense.date.split('-');
       final updated = "${date[2]}-${date[1]}-${date[0]}";
       final taxIdDomain = expense.taxIds.map((id) => id).toList();
       final companyId = await OdooSessionManager.getSelectedCompanyId();
@@ -695,6 +773,7 @@ class ExpenseServices {
     required categoryId,
     required String paymentBy,
     String? notes,
+    int? employeeCompanyId,
   }) async {
     try {
       final formated = DateFormat("dd-MM-yyyy").parse(date);
@@ -704,7 +783,11 @@ class ExpenseServices {
 
       final taxIdDOmain = taxId.map((id) => [4, id]).toList();
 
-      final companyId = await OdooSessionManager.getSelectedCompanyId();
+      // An expense belongs to its employee's company. With several companies
+      // enabled the employee may not be in the primary one, and creating under
+      // the primary company alone is refused by Odoo's access rules.
+      final companyId =
+          employeeCompanyId ?? await OdooSessionManager.getSelectedCompanyId();
 
       final res = await OdooSessionManager.callKwWithCompany(
         {
@@ -729,49 +812,65 @@ class ExpenseServices {
         allowedCompanyIds: [companyId!],
       );
 
+      // From here on the expense exists, so a failure must not read as "not
+      // created".
       if (attachment != null) {
-        await OdooSessionManager.callKwWithCompany({
-          'model': 'ir.attachment',
-          'method': 'create',
-          'args': [
-            {
-              'name': attachment.name,
-              'datas': attachment.datas,
-              'mimetype': attachment.mimetype,
-              'res_model': 'hr.expense',
-              'type': 'binary',
-              'res_id': res,
-            },
-          ],
-          'kwargs': [],
-        });
+        try {
+          final compat = await OdooCompat.current();
+          await OdooSessionManager.callKwWithCompany({
+            'model': 'ir.attachment',
+            'method': 'create',
+            'args': [attachmentValues(compat, attachment, expenseId: res)],
+            'kwargs': [],
+          });
+        } catch (_) {
+          throw ExpenseAttachmentUploadException(res is int ? res : 0);
+        }
       }
 
       return true;
+    } on ExpenseAttachmentUploadException {
+      rethrow;
     } catch (e) {
       return false;
     }
   }
 
-  /// split the expense
-  gettingSplitExpense(int id) async {
-    try {
-      final res = await OdooSessionManager.callKwWithCompany({
-        'model': 'hr.expense',
-        'method': 'action_open_split_expense',
-        'args': [
-          [id],
-        ],
-        'kwargs': {},
-      });
-      var domain = res["domain"];
+  /// The ids of every expense that came out of the same split as [id].
+  ///
+  /// Odoo 19 only: `action_open_split_expense` and the `split_expense_origin_id`
+  /// it searches on were both introduced in 19, and 17/18 have no notion of
+  /// linking an expense back to the split it came from.
+  ///
+  /// The action is built by `_get_records_action`, which only carries a
+  /// `domain` when it matched two or more records — a single match comes back
+  /// as `res_id` with no domain at all, and neither shape may be assumed.
+  Future<List<int>> gettingSplitExpense(int id) async {
+    final res = await OdooSessionManager.callKwWithCompany({
+      'model': 'hr.expense',
+      'method': 'action_open_split_expense',
+      'args': [
+        [id],
+      ],
+      'kwargs': {},
+    });
 
-      List<int> ids = List<int>.from(domain[0][2]);
+    if (res is! Map) return const [];
 
-      return ids;
-    } catch (e) {
-      rethrow;
+    final domain = res['domain'];
+    if (domain is List) {
+      for (final leaf in domain) {
+        if (leaf is List && leaf.length == 3 && leaf[0] == 'id') {
+          final values = leaf[2];
+          if (values is List) return values.whereType<int>().toList();
+        }
+      }
     }
+
+    final resId = res['res_id'];
+    if (resId is int && resId != 0) return [resId];
+
+    return const [];
   }
 
   ///delete expense attachment
@@ -805,43 +904,140 @@ class ExpenseServices {
   }
 
   ///refuse expense
-
-  Future<bool> refuseExpense(int expenseId, String msg) async {
+  ///
+  /// [targetId] is what the refuse wizard is opened for: the expense on 19 and
+  /// 20, the report (`hr.expense.sheet`) on 17 and 18.
+  ///
+  /// The wizard learns its targets differently per release, and getting it
+  /// wrong is silent — the wizard is created and "refuses" an empty set:
+  ///
+  /// * 17 and 18 — `default_get` copies `active_ids` into `sheet_ids`.
+  /// * 19 — `default_get` copies `active_ids` into `expense_ids`.
+  /// * 20 — there is no `default_get` any more. `hr.expense.action_refuse` opens
+  ///   the wizard with `default_expense_ids` in its context, and `active_ids`
+  ///   is ignored entirely.
+  ///
+  /// So 19 and 20 both get the expense written onto the wizard explicitly, and
+  /// 20 additionally goes through `action_refuse`, which is where Odoo checks
+  /// that this user may refuse the expense at all.
+  Future<bool> refuseExpense(int targetId, String msg) async {
     try {
+      final compat = await OdooCompat.current();
+
+      final context = <String, dynamic>{
+        'active_id': targetId,
+        'active_ids': [targetId],
+      };
+      final values = <String, dynamic>{'reason': msg};
+
+      if (compat.refuseWizardNeedsExplicitExpenses) {
+        final action = await OdooSessionManager.callKwWithCompany({
+          'model': 'hr.expense',
+          'method': 'action_refuse',
+          'args': [
+            [targetId],
+          ],
+          'kwargs': {},
+        });
+        if (action is Map && action['context'] is Map) {
+          for (final entry in (action['context'] as Map).entries) {
+            context[entry.key.toString()] = entry.value;
+          }
+        }
+        context['default_expense_ids'] ??= [targetId];
+      }
+      if (compat.refuseWizardHasExpenseIds) {
+        values['expense_ids'] = [
+          [
+            6,
+            0,
+            [targetId],
+          ],
+        ];
+      }
+
       final createRes = await OdooSessionManager.callKwWithCompany({
         'model': 'hr.expense.refuse.wizard',
         'method': 'create',
-        'args': [
-          {'reason': msg},
-        ],
-        'kwargs': {
-          'context': {
-            'active_id': expenseId,
-            'active_ids': [expenseId],
-          },
-        },
+        'args': [values],
+        'kwargs': {'context': context},
       });
-      final res = await OdooSessionManager.callKwWithCompany({
+      await OdooSessionManager.callKwWithCompany({
         'model': 'hr.expense.refuse.wizard',
         'method': 'action_refuse',
         'args': [
           [createRes],
         ],
-        'kwargs': {
-          'context': {
-            'active_id': expenseId,
-            'active_ids': [expenseId],
-          },
-        },
+        'kwargs': {'context': context},
       });
 
       return true;
     } catch (e) {
-      return false;
+      // Raised rather than turned into `false`: the caller has nothing to say
+      // about a bare failure, whereas Odoo's own message ("You cannot refuse…")
+      // is exactly what the user needs.
+      rethrow;
     }
   }
 
   ///button actions
+  /// Runs [method] and hands back whatever Odoo returned.
+  ///
+  /// Most workflow buttons return nothing, but some answer with an action to
+  /// open — approving an expense that has duplicates returns the
+  /// `hr.expense.approve.duplicate` wizard instead of approving it — and the
+  /// caller has to see that rather than report a success that never happened.
+  Future<dynamic> buttonActionResult(
+    int id,
+    String model,
+    String method,
+  ) async {
+    final companyId = await OdooSessionManager.getSelectedCompanyId();
+
+    return OdooSessionManager.callKwWithCompany(
+      {
+        'model': model,
+        'method': method,
+        'args': [
+          [id],
+        ],
+        'kwargs': {},
+      },
+      companyId: companyId,
+      allowedCompanyIds: [companyId!],
+    );
+  }
+
+  /// Confirms an approval Odoo held back because it found similar expenses,
+  /// by running the wizard its action described — the same thing the web
+  /// client does when the user presses Approve in that dialog.
+  Future<bool> approveDuplicates(Map<String, dynamic> wizardAction) async {
+    final model = wizardAction['res_model']?.toString() ?? '';
+    if (model.isEmpty) return false;
+
+    final rawContext = wizardAction['context'];
+    final context = rawContext is Map
+        ? rawContext.map((key, value) => MapEntry(key.toString(), value))
+        : <String, dynamic>{};
+
+    final wizardId = await OdooSessionManager.callKwWithCompany({
+      'model': model,
+      'method': 'create',
+      'args': [const <String, dynamic>{}],
+      'kwargs': {'context': context},
+    });
+
+    await OdooSessionManager.callKwWithCompany({
+      'model': model,
+      'method': 'action_approve',
+      'args': [
+        [wizardId],
+      ],
+      'kwargs': {'context': context},
+    });
+    return true;
+  }
+
   buttonAction(int id, String model, String method) async {
     try {
       final companyId = await OdooSessionManager.getSelectedCompanyId();
@@ -924,49 +1120,157 @@ class ExpenseServices {
     }
   }
 
-  ///split expense
-  splitExpense(int id) async {
-    try {
-      final res = await OdooSessionManager.callKwWithCompany({
-        'model': 'hr.expense',
-        'method': 'action_split_wizard',
-        'args': [
-          [id],
+  /// Opens Odoo's split wizard for [id] and returns it with its lines.
+  ///
+  /// `action_split_wizard` behaves the same on 17, 18 and 19: it creates a
+  /// `hr.expense.split.wizard` plus exactly two `hr.expense.split` lines, each
+  /// holding half the original amount. Odoo 19 additionally raises a UserError
+  /// for an expense that is already posted or that the user may not edit —
+  /// which is why this no longer swallows exceptions, as that message is the
+  /// only explanation the user gets.
+  Future<SplitWizardSession> splitExpense(int id) async {
+    final res = await OdooSessionManager.callKwWithCompany({
+      'model': 'hr.expense',
+      'method': 'action_split_wizard',
+      'args': [
+        [id],
+      ],
+      'kwargs': {},
+    });
+
+    final int wizardId = res['res_id'];
+    final Map context = res['context'] ?? {};
+
+    final wizards = await OdooSessionManager.callKwWithCompany({
+      'model': 'hr.expense.split.wizard',
+      'method': 'read',
+      'args': [
+        [wizardId],
+        ['total_amount_currency_original', 'currency_id'],
+      ],
+      'kwargs': {},
+    });
+
+    final wizard = (wizards as List).first as Map;
+    final currency = wizard['currency_id'];
+
+    final lines = await _readSplitLines(wizardId, context);
+
+    return SplitWizardSession(
+      wizardId: wizardId,
+      lines: lines,
+      originalAmount:
+          (wizard['total_amount_currency_original'] as num?)?.toDouble() ?? 0,
+      currencyId: currency is List && currency.isNotEmpty
+          ? currency[0] as int?
+          : null,
+    );
+  }
+
+  /// The wizard's lines, newest ordering left to Odoo.
+  Future<List<SplitExpense>> _readSplitLines(
+    int wizardId, [
+    Map context = const {},
+  ]) async {
+    final lines = await OdooSessionManager.callKwWithCompany({
+      'model': 'hr.expense.split',
+      'method': 'search_read',
+      'args': [],
+      'kwargs': {
+        'domain': [
+          ['wizard_id', '=', wizardId],
         ],
-        'kwargs': {},
-      });
+        'fields': const [
+          'id',
+          'name',
+          'employee_id',
+          'total_amount_currency',
+          'tax_amount_currency',
+          'product_id',
+          'product_has_cost',
+          'tax_ids',
+          'currency_id',
+          'company_id',
+          'expense_id',
+          'wizard_id',
+        ],
+        'context': context,
+      },
+    });
 
-      final String wizardModel = res['res_model'];
-      final int wizardId = res['res_id'];
-      final Map context = res['context'];
+    return (lines as List)
+        .map((line) => SplitExpense.fromJson(Map<String, dynamic>.from(line)))
+        .toList();
+  }
 
-      final lines = await OdooSessionManager.callKwWithCompany({
-        'model': 'hr.expense.split',
-        'method': 'search_read',
-        'args': [],
-        'kwargs': {
-          'domain': [
-            ['wizard_id', '=', wizardId],
-          ],
-          'fields': [
-            'id',
-            'name',
-            'employee_id',
-            'total_amount_currency',
-            'wizard_id',
-          ],
-          'context': context,
-        },
-      });
+  /// Adds one more line to an open wizard, seeded from [template] the way
+  /// Odoo's `default_get` seeds it from the expense being split.
+  Future<SplitExpense> addSplitLine({
+    required int wizardId,
+    required SplitExpense template,
+  }) async {
+    final createdIds = await OdooSessionManager.callKwWithCompany({
+      'model': 'hr.expense.split',
+      'method': 'create',
+      'args': [
+        [
+          {
+            'wizard_id': wizardId,
+            'expense_id': template.expenseId,
+            'name': template.name,
+            'product_id': template.productId,
+            'company_id': template.companyId,
+            'currency_id': template.currencyId,
+            'employee_id': template.employeeId,
+            'total_amount_currency': 0.0,
+            'tax_ids': [
+              [6, 0, template.taxIds],
+            ],
+          },
+        ],
+      ],
+      'kwargs': {},
+    });
 
-      final result = lines as List;
+    final id = (createdIds is List ? createdIds.first : createdIds) as int;
+    final read = await OdooSessionManager.callKwWithCompany({
+      'model': 'hr.expense.split',
+      'method': 'read',
+      'args': [
+        [id],
+        const [
+          'id',
+          'name',
+          'employee_id',
+          'total_amount_currency',
+          'tax_amount_currency',
+          'product_id',
+          'product_has_cost',
+          'tax_ids',
+          'currency_id',
+          'company_id',
+          'expense_id',
+          'wizard_id',
+        ],
+      ],
+      'kwargs': {},
+    });
 
-      final splitExpenses = result
-          .map((line) => SplitExpense.fromJson(line))
-          .toList();
+    return SplitExpense.fromJson(
+      Map<String, dynamic>.from((read as List).first as Map),
+    );
+  }
 
-      return splitExpenses;
-    } catch (e) {}
+  /// Removes a line from an open wizard.
+  Future<void> removeSplitLine(int lineId) async {
+    await OdooSessionManager.callKwWithCompany({
+      'model': 'hr.expense.split',
+      'method': 'unlink',
+      'args': [
+        [lineId],
+      ],
+      'kwargs': {},
+    });
   }
 
   ///submit the splitting expense
@@ -985,60 +1289,117 @@ class ExpenseServices {
     }
   }
 
-  ///editing split expense
-  Future<bool> editingSplitLines(List<SplitExpense> list) async {
-    try {
-      for (final line in list) {
-        await OdooSessionManager.callKwWithCompany({
-          'model': 'hr.expense.split',
-          'method': 'write',
-          'args': [
-            [line.id],
-            {'employee_id': line.employeeId},
-          ],
-          'kwargs': {},
-        });
-      }
-
-      return true;
-    } catch (e) {
-      return false;
+  /// Writes the edited lines back to the wizard.
+  ///
+  /// The amount is the whole point of splitting, and it used to be left out —
+  /// only `employee_id` was written, so every split silently kept Odoo's
+  /// default half-and-half regardless of what the user typed.
+  Future<void> editingSplitLines(List<SplitExpense> list) async {
+    for (final line in list) {
+      await OdooSessionManager.callKwWithCompany({
+        'model': 'hr.expense.split',
+        'method': 'write',
+        'args': [
+          [line.id],
+          {
+            'employee_id': line.employeeId,
+            'name': line.name,
+            'total_amount_currency': line.totalAmountCurrency,
+          },
+        ],
+        'kwargs': {},
+      });
     }
   }
 
-  /// fetch purchase journal
-  gettingPurchaseJournal() async {
+  /// Odoo's own guard on whether the split may be submitted: the lines have to
+  /// add back up to the original amount. `action_split_expense` does not check
+  /// this server-side — the web client just disables the button — so a client
+  /// that skips the check writes expenses that do not sum to the original.
+  Future<bool> isSplitPossible(int wizardId) async {
+    final res = await OdooSessionManager.callKwWithCompany({
+      'model': 'hr.expense.split.wizard',
+      'method': 'read',
+      'args': [
+        [wizardId],
+        ['split_possible'],
+      ],
+      'kwargs': {},
+    });
+
+    return ((res as List).first as Map)['split_possible'] == true;
+  }
+
+  /// Purchase journals for the active company.
+  ///
+  /// Present on 17, 18 and 19 alike. Failures are raised rather than swallowed:
+  /// this used to return null on error, which the caller then assigned straight
+  /// to a non-nullable list, turning a server error into an unrelated type
+  /// error further up.
+  Future<List<JournalModel>> gettingPurchaseJournal() async {
+    final companyId = await OdooSessionManager.getSelectedCompanyId();
+
+    final res = await OdooSessionManager.callKwWithCompany(
+      {
+        'model': "account.journal",
+        'method': 'search_read',
+        'args': [],
+        'kwargs': {
+          'domain': [
+            ["type", '=', 'purchase'],
+          ],
+          'fields': [
+            'code',
+            'type',
+            'display_name',
+            'id',
+            'default_account_id',
+          ],
+        },
+      },
+      companyId: companyId,
+      allowedCompanyIds: [companyId!],
+    );
+
+    return (res as List)
+        .map(
+          (single) => JournalModel.fromJson(Map<String, dynamic>.from(single)),
+        )
+        .toList();
+  }
+
+  /// The journal Odoo itself would preselect: the company's configured expense
+  /// journal, falling back to the closest parent company's.
+  ///
+  /// `res.company.expense_journal_id` exists on 17, 18 and 19, and on 19 it is
+  /// what `hr.expense.post.wizard._default_journal_id` reads before falling
+  /// back to the first purchase journal.
+  Future<int?> gettingCompanyExpenseJournalId() async {
     try {
       final companyId = await OdooSessionManager.getSelectedCompanyId();
+      if (companyId == null) return null;
 
       final res = await OdooSessionManager.callKwWithCompany(
         {
-          'model': "account.journal",
-          'method': 'search_read',
-          'args': [],
-          'kwargs': {
-            'domain': [
-              ["type", '=', 'purchase'],
-            ],
-            'fields': [
-              'code',
-              'type',
-              'display_name',
-              'id',
-              'default_account_id',
-            ],
-          },
+          'model': 'res.company',
+          'method': 'read',
+          'args': [
+            [companyId],
+            ['expense_journal_id'],
+          ],
+          'kwargs': {},
         },
         companyId: companyId,
-        allowedCompanyIds: [companyId!],
+        allowedCompanyIds: [companyId],
       );
-      final result = res as List;
-      final journal = result
-          .map((single) => JournalModel.fromJson(single))
-          .toList();
 
-      return journal;
-    } catch (e) {}
+      final value = ((res as List).first as Map)['expense_journal_id'];
+      return value is List && value.isNotEmpty ? value[0] as int? : null;
+    } catch (e) {
+      // Only a preselection: if the company cannot be read, the caller falls
+      // back to the first purchase journal rather than failing the post.
+      return null;
+    }
   }
 
   ///fetching state of expense

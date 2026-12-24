@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/services/sign_out_scope.dart';
 
 enum SnackbarType { info, success, warning, error }
 
@@ -9,8 +10,16 @@ class CustomSnackbar {
     required String message,
     SnackbarType type = SnackbarType.info,
     Duration duration = const Duration(seconds: 3),
+    bool ignoreSignOutScope = false,
   }) {
-    _showSnackBar(context, title, message, type, duration);
+    _showSnackBar(
+      context,
+      title,
+      message,
+      type,
+      duration,
+      ignoreSignOutScope: ignoreSignOutScope,
+    );
   }
 
   static void _showSnackBar(
@@ -18,9 +27,24 @@ class CustomSnackbar {
     String title,
     String message,
     SnackbarType type,
-    Duration duration,
-  ) {
+    Duration duration, {
+    bool ignoreSignOutScope = false,
+  }) {
     if (!context.mounted) {
+      return;
+    }
+
+    // A sign-out cancels every request still in flight behind it. Those
+    // failures are expected, and reporting them would drop a server error over
+    // the login screen the user just arrived at. Success still shows, so the
+    // "Logged out successfully" confirmation survives.
+    //
+    // [ignoreSignOutScope] is for the one message that is *about* the sign-out
+    // — the reason the user is back at the login screen — which the scope
+    // would otherwise swallow along with the failures it exists to hide.
+    if (!ignoreSignOutScope &&
+        SignOutScope.isSigningOut &&
+        (type == SnackbarType.error || type == SnackbarType.warning)) {
       return;
     }
 
@@ -105,13 +129,18 @@ class CustomSnackbar {
     );
   }
 
-  static void showError(BuildContext context, String message) {
+  static void showError(
+    BuildContext context,
+    String message, {
+    bool ignoreSignOutScope = false,
+  }) {
     show(
       context: context,
       title: 'Error',
       message: message,
       type: SnackbarType.error,
       duration: const Duration(seconds: 5),
+      ignoreSignOutScope: ignoreSignOutScope,
     );
   }
 

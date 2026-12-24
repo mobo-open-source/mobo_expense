@@ -1,8 +1,13 @@
 import 'package:flutter/material.dart';
 import '../../../model/app_error_typr.dart';
+import '../../services/sign_out_scope.dart';
 
 class CustomErrorDialog {
   static void show(BuildContext context, AppErrorType type, {String? message}) {
+    // Failures from requests cut off by a sign-out are expected; see
+    // [SignOutScope].
+    if (SignOutScope.isSigningOut) return;
+
     showDialog(
       context: context,
       barrierDismissible: false,

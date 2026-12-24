@@ -16,7 +16,6 @@ Widget floatingActionButtonWidget(
   var renderOverlay = true;
   var visible = true;
   var switchLabelPosition = false;
-  var rmicons = false;
   var closeManually = false;
   var useRAnimation = true;
   var isDialOpen = ValueNotifier<bool>(false);
@@ -35,10 +34,10 @@ Widget floatingActionButtonWidget(
 
     iconTheme: IconThemeData(color: Colors.white),
     buttonSize: buttonSize,
-    foregroundColor: isDark ? Colors.black87 : Colors.white,
+    foregroundColor: Colors.white,
     overlayColor: Colors.black,
     overlayOpacity: 0.12,
-    backgroundColor: isDark ? Colors.white : MoboColor.redColor,
+    backgroundColor: MoboColor.redColor,
     childrenButtonSize: childrenButtonSize,
     visible: visible,
     direction: speedDialDirection,
@@ -59,9 +58,7 @@ Widget floatingActionButtonWidget(
     children: [
       if (isAdmin)
         SpeedDialChild(
-          child: !rmicons
-              ? const HugeIcon(icon: HugeIcons.strokeRoundedInvoice)
-              : null,
+          child: const HugeIcon(icon: HugeIcons.strokeRoundedInvoice),
           backgroundColor: MoboColor.redColor,
           foregroundColor: Colors.white,
           label: 'Approvals',
@@ -75,7 +72,7 @@ Widget floatingActionButtonWidget(
           },
         ),
       SpeedDialChild(
-        child: !rmicons ? HugeIcon(icon: HugeIcons.strokeRoundedFileAdd) : null,
+        child: const HugeIcon(icon: HugeIcons.strokeRoundedFileAdd),
         backgroundColor: MoboColor.redColor,
         foregroundColor: Colors.white,
         label: 'Create  Expense',

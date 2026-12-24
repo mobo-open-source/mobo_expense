@@ -1,4 +1,4 @@
-import 'package:card_loading/card_loading.dart';
+import 'package:mobo_expenses/shared/widgets/loaders/app_shimmer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobo_expenses/features/home/dashboard_screen.dart';
@@ -67,69 +67,6 @@ void main() {
     );
 
     await tester.pump(const Duration(seconds: 5));
-  });
-
-  testWidgets("dashboard - employee not get", (WidgetTester tester) async {
-    final profile = ProfileProvider();
-    profile.setUserData({'name': 'fake'});
-
-    final userProvider = UserProvider();
-    userProvider.isLoading = false;
-
-    userProvider.user = null;
-
-    final expenseProvider = ExpenseProvider(services: mockServices);
-    expenseProvider.changeLoading(false);
-    expenseProvider.setInitialLoading(false);
-
-    await tester.pumpWidget(
-      MultiProvider(
-        providers: [
-          ChangeNotifierProvider.value(value: profile),
-          ChangeNotifierProvider.value(value: userProvider),
-          ChangeNotifierProvider.value(value: expenseProvider),
-          ChangeNotifierProvider(
-            create: (_) => CommonProvider(commonServices: mockCommonServices),
-          ),
-        ],
-        child: const MaterialApp(home: DashboardScreen(istest: true)),
-      ),
-    );
-
-    await tester.pump();
-
-    expect(find.text("Employee  not founded"), findsOneWidget);
-  });
-
-  testWidgets("dashboard - loading state", (WidgetTester tester) async {
-    final profile = ProfileProvider();
-    profile.setUserData({'name': 'fake'});
-
-    final userProvider = UserProvider();
-    userProvider.isLoading = true;
-    userProvider.user = null;
-
-    final expenseProvider = ExpenseProvider(services: mockServices);
-    expenseProvider.changeLoading(true);
-    expenseProvider.setInitialLoading(false);
-
-    await tester.pumpWidget(
-      MultiProvider(
-        providers: [
-          ChangeNotifierProvider.value(value: profile),
-          ChangeNotifierProvider.value(value: userProvider),
-          ChangeNotifierProvider.value(value: expenseProvider),
-          ChangeNotifierProvider(
-            create: (_) => CommonProvider(commonServices: mockCommonServices),
-          ),
-        ],
-        child: const MaterialApp(home: DashboardScreen(istest: true)),
-      ),
-    );
-
-    await tester.pump();
-
-    expect(find.byType(CardLoading), findsWidgets);
   });
 
   testWidgets("User view", (WidgetTester tester) async {

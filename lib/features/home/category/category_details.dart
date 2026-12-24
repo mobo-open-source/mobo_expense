@@ -1,5 +1,5 @@
 import 'dart:typed_data';
-import 'package:card_loading/card_loading.dart';
+import 'package:mobo_expenses/shared/widgets/loaders/app_shimmer.dart';
 import 'package:flutter/material.dart';
 import 'package:hugeicons/hugeicons.dart';
 import 'package:mobo_expenses/provider/common_provider.dart';
@@ -96,18 +96,7 @@ class _CategoryDetailsState extends State<CategoryDetails> {
         child: Consumer<CommonProvider>(
           builder: (context, commonProvider, _) {
             if (isLoading) {
-              return ListView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: 5,
-                itemBuilder: (_, __) => Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: CardLoading(
-                    height: 100,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-              );
+              return _buildDetailsSkeleton();
             }
 
             final category = commonProvider.categoriesFullModel!;
@@ -205,6 +194,83 @@ class _CategoryDetailsState extends State<CategoryDetails> {
           },
         ),
       ),
+    );
+  }
+
+  /// Loading skeleton mirroring the basic-info, category/tax and guidelines
+  /// cards shown once loaded.
+  Widget _buildDetailsSkeleton() {
+    const radius = BorderRadius.all(Radius.circular(MoboRadius.card));
+    const cardMargin = EdgeInsets.only(bottom: 10);
+    const pad = MoboPadding.pagePadding;
+
+    Widget row() => const Row(
+      children: [
+        Expanded(child: ShimmerLine(width: 80, height: 13)),
+        Expanded(child: SizedBox()),
+        Expanded(child: ShimmerLine(width: 90, height: 13)),
+      ],
+    );
+
+    return Column(
+      children: [
+        ShimmerCard(
+          padding: pad,
+          margin: cardMargin,
+          borderRadius: radius,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ShimmerLine(width: 160, height: 20),
+                    SizedBox(height: 4),
+                    ShimmerLine(width: 90, height: 14),
+                    SizedBox(height: 12),
+                    ShimmerLine(width: 70, height: 14),
+                    SizedBox(height: 4),
+                    ShimmerLine(width: 50, height: 14),
+                    SizedBox(height: 6),
+                    ShimmerLine(width: 70, height: 14),
+                    SizedBox(height: 4),
+                    ShimmerLine(width: 50, height: 14),
+                  ],
+                ),
+              ),
+              ShimmerBox(
+                height: 70,
+                width: 70,
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ],
+          ),
+        ),
+        ShimmerCard(
+          padding: pad,
+          margin: cardMargin,
+          borderRadius: radius,
+          child: Column(children: [row(), const SizedBox(height: 14), row()]),
+        ),
+        const ShimmerCard(
+          padding: pad,
+          margin: cardMargin,
+          borderRadius: radius,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(height: 10),
+              ShimmerLine(width: 110, height: 18),
+              SizedBox(height: 10),
+              Divider(height: 1),
+              SizedBox(height: 22),
+              ShimmerLine(width: 180, height: 14),
+              SizedBox(height: 22),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

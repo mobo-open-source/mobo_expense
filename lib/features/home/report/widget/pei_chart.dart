@@ -1,8 +1,13 @@
+import 'chart_labels.dart';
+
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:hugeicons/hugeicons.dart';
+
 import '../../../../core/constants/constants.dart';
+import '../../../../core/theme/app_theme.dart';
 import '../../../../model/montly_expense_model.dart';
+import '../../../../services/currency_symbol.dart';
 
 class PieChartWidget extends StatefulWidget {
   final List<MonthlyAmountModel> data;
@@ -15,20 +20,11 @@ class PieChartWidget extends StatefulWidget {
 class _PieChartWidgetState extends State<PieChartWidget> {
   int touchedIndex = -1;
 
-  List<Color> colorsList = [
-    MoboColor.redColor,
-    Colors.grey,
-    Colors.green,
-    Colors.blueAccent,
-    Colors.redAccent,
-    Colors.cyan,
-    Colors.yellow,
-    Colors.blueGrey,
-    Colors.brown,
-    Colors.red,
-    Colors.cyanAccent,
-    Colors.orange,
-  ];
+  /// The app's own brand/status hues, not an arbitrary grab-bag of Material
+  /// colours — see [ChartPalette]. Indexed with `i % colorsList.length` so a
+  /// data set with more entries than colours wraps around instead of going
+  /// out of range.
+  List<Color> colorsList = ChartPalette.categorical;
 
   @override
   Widget build(BuildContext context) {
@@ -87,7 +83,7 @@ class _PieChartWidgetState extends State<PieChartWidget> {
       final percentage = total == 0 ? 0 : (item.amount / total) * 100;
 
       return PieChartSectionData(
-        color: colorsList[i],
+        color: colorsList[i % colorsList.length],
         value: item.amount,
         title: '',
         radius: isTouched ? 125 : 115,
@@ -105,12 +101,13 @@ class _PieChartWidgetState extends State<PieChartWidget> {
 
   /// ---------------- LEGEND ----------------
   Widget _buildLegend(bool isDark) {
+    final legendLabels = uniqueChartLabels([
+      for (final d in widget.data) d.month,
+    ]);
     return Wrap(
       spacing: 16,
       runSpacing: 8,
       children: List.generate(widget.data.length, (i) {
-        final item = widget.data[i];
-
         return Row(
           mainAxisSize: MainAxisSize.min,
 
@@ -119,13 +116,13 @@ class _PieChartWidgetState extends State<PieChartWidget> {
               width: 12,
               height: 12,
               decoration: BoxDecoration(
-                color: colorsList[i],
+                color: colorsList[i % colorsList.length],
                 shape: BoxShape.circle,
               ),
             ),
             const SizedBox(width: 6),
             Text(
-              item.month.split(' ').first,
+              legendLabels[i],
               style: TextStyle(
                 fontSize: 13,
                 color: isDark ? Colors.white : Colors.black,
@@ -170,9 +167,11 @@ class _Tooltip extends StatelessWidget {
                 color: Colors.white,
               ),
             ),
-            Text(
-              '₹ ${value.toStringAsFixed(0)}',
-              style: const TextStyle(fontSize: 12, color: Colors.white),
+            CompanyCurrency(
+              builder: (context, symbol) => Text(
+                '${symbol.isEmpty ? '' : '$symbol '}${value.toStringAsFixed(0)}',
+                style: const TextStyle(fontSize: 12, color: Colors.white),
+              ),
             ),
             Text(
               '${percent.toStringAsFixed(1)}%',

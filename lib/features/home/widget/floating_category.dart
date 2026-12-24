@@ -16,15 +16,15 @@ Widget floatingActionButtonAddingCategory(BuildContext context) {
       height: 55,
       width: 55,
       decoration: BoxDecoration(
-        color: isDark ? Colors.white : MoboColor.redColor,
+        color: MoboColor.redColor,
         borderRadius: BorderRadius.circular(15),
         boxShadow: [MoboShadows.medium, MoboShadows.medium],
       ),
       child: Padding(
-        padding: const EdgeInsets.all(10.0),
+        padding: const EdgeInsets.all(13.0),
         child: HugeIcon(
           icon: HugeIcons.strokeRoundedPackageAdd,
-          color: isDark ? Colors.black : Colors.white,
+          color: Colors.white,
           strokeWidth: 1,
         ),
       ),

@@ -10,6 +10,7 @@ class CustomDropdownField extends StatelessWidget {
   final bool isDark;
   final List<DropdownMenuItem<String>> items;
   final bool showBorder;
+  final bool isRequired;
 
   const CustomDropdownField({
     required this.value,
@@ -20,6 +21,7 @@ class CustomDropdownField extends StatelessWidget {
     this.hintText,
     this.isDark = false,
     this.showBorder = false,
+    this.isRequired = false,
     super.key,
   });
 
@@ -28,13 +30,23 @@ class CustomDropdownField extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          labelText,
-          style: TextStyle(
-            fontFamily: GoogleFonts.manrope(
-              fontWeight: FontWeight.w400,
-            ).fontFamily,
-            color: isDark ? Colors.white70 : const Color(0xff7F7F7F),
+        Text.rich(
+          TextSpan(
+            text: labelText,
+            style: TextStyle(
+              fontFamily: GoogleFonts.manrope(
+                fontWeight: FontWeight.w400,
+              ).fontFamily,
+              color: isDark ? Colors.white70 : const Color(0xff7F7F7F),
+            ),
+            children: isRequired
+                ? const [
+                    TextSpan(
+                      text: ' *',
+                      style: TextStyle(color: Color(0xFFF44336)),
+                    ),
+                  ]
+                : null,
           ),
         ),
         const SizedBox(height: 8),
@@ -66,7 +78,7 @@ class CustomDropdownField extends StatelessWidget {
               borderRadius: BorderRadius.circular(12),
               borderSide: BorderSide(
                 color: Theme.of(context).primaryColor,
-                width: showBorder ? 2 : 0,
+                width: 1.5,
               ),
             ),
             enabledBorder: OutlineInputBorder(

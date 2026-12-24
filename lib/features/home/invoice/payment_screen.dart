@@ -2,18 +2,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter_typeahead/flutter_typeahead.dart';
 import 'package:hugeicons/hugeicons.dart';
 import 'package:intl/intl.dart';
-import 'package:loading_animation_widget/loading_animation_widget.dart';
 import 'package:mobo_expenses/provider/auth_provider.dart';
 import 'package:provider/provider.dart';
 import '../../../core/constants/constants.dart';
-import '../../../core/utils/loading.dart';
 import '../../../core/utils/show_back_dialog.dart';
 import '../../../core/utils/snackbar.dart';
-import '../../../core/widgets/button_widget.dart';
+import '../../../core/widgets/submit_button.dart';
 import '../../../core/widgets/textform_search_listing.dart';
 import '../../../services/payment_services.dart';
 import '../home_screen.dart';
 import 'model/journal_payment_model.dart';
+import 'package:mobo_expenses/shared/widgets/loaders/app_loading.dart'
+    show AppSpinner;
+import '../expense/helper/expense_refresh.dart';
 
 class PaymentScreen extends StatefulWidget {
   final double amount;
@@ -35,6 +36,7 @@ class PaymentScreen extends StatefulWidget {
 
 class _PaymentScreenState extends State<PaymentScreen> {
   final _formKey = GlobalKey<FormState>();
+  bool _paying = false;
 
   final searchController = TextEditingController();
   final amountController = TextEditingController();
@@ -110,8 +112,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 _sectionTitle("Journal"),
                 TypeAheadField<JournalPaymentModel>(
                   controller: searchController,
-                  loadingBuilder: (context) =>
-                      const Center(child: CircularProgressIndicator()),
+                  loadingBuilder: (context) => const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Center(child: AppSpinner()),
+                  ),
                   itemBuilder: (context, journal) => ListTile(
                     leading: CircleAvatar(
                       backgroundColor: MoboColor.redColor.withOpacity(0.1),
@@ -222,8 +226,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 _sectionTitle("Payment Method"),
                 TypeAheadField<JournalPaymentModel>(
                   controller: paymentMethodController,
-                  loadingBuilder: (context) =>
-                      const Center(child: CircularProgressIndicator()),
+                  loadingBuilder: (context) => const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Center(child: AppSpinner()),
+                  ),
                   itemBuilder: (context, journal) => ListTile(
                     leading: CircleAvatar(
                       backgroundColor: MoboColor.redColor.withOpacity(0.1),
@@ -278,11 +284,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 const SizedBox(height: 50),
 
                 ///  PAY BUTTON
-                buttonWidget(
+                submitButton(
                   onclick: _onPayPressed,
                   title: "PAY",
-                  clickable: true,
-                  isLoading: false,
+                  color: Colors.black,
+                  isLoading: _paying,
+                  loadingLabel: 'Paying...',
                 ),
               ],
             ),
@@ -294,6 +301,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
   ///  Pay button logic
   void _onPayPressed() async {
+    if (_paying) return;
     if (!_formKey.currentState!.validate()) {
       return;
     }
@@ -305,15 +313,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
       return;
     }
 
-    loadingDialog(
-      context,
-      "Splitting expense",
-      "Please wait while we splitting you expense",
-      LoadingAnimationWidget.fourRotatingDots(
-        color: MoboColor.redColor,
-        size: 30,
-      ),
-    );
+    setState(() => _paying = true);
 
     try {
       final services = PaymentServices();
@@ -335,6 +335,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
         amount: double.parse(amountController.text.trim()),
         context: activeContext,
       );
+      // Paying moves an expense to paid, so the list, the dashboard totals and
+      // the reimbursement report all change with it.
+      await refreshAfterExpenseChange(context);
+
       showSnackBar(
         context,
         'Payed Succesfully ',
@@ -347,7 +351,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
       );
     } catch (e) {
     } finally {
-      hideLoadingDialog(context);
+      if (mounted) setState(() => _paying = false);
     }
 
     /// TODO: Call Odoo register payment API

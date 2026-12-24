@@ -2,21 +2,28 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:hugeicons/hugeicons.dart';
-import 'package:odoo_rpc/odoo_rpc.dart';
 import 'package:provider/provider.dart';
 import '../../../../provider/bottom_nav_provider.dart';
 import '../../../../provider/common_provider.dart';
 import '../../../../provider/expense_provider.dart';
 import '../../../app_entry.dart';
+import '../../../core/services/haptics_service.dart';
 import '../../../shared/widgets/loaders/loading_widget.dart';
 import '../../../core/routing/page_transition.dart';
 import '../providers/login_provider.dart';
 import 'otp_page.dart';
 import 'reset_password_screen.dart';
 import 'login_layout.dart';
+import '../../../core/models/appsession.dart';
 import '../../../core/services/session_service.dart';
 import '../../../core/services/odoo_session_manager.dart';
+import '../../../core/services/odoo_server_database.dart';
 import '../../../core/services/biometric_context_service.dart';
+import '../../../core/services/expense_access_service.dart';
+import '../../../core/utils/database_expiry.dart';
+import '../../../shared/widgets/dialogs/access_denied_dialog.dart';
+import '../../../shared/widgets/dialogs/module_missing_dialog.dart';
+import '../utils/auth_failure.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class CredentialsScreen extends StatefulWidget {
@@ -25,12 +32,21 @@ class CredentialsScreen extends StatefulWidget {
   final bool isAddingAccount;
   final String? prefilledUsername;
 
+  /// Called with the message when the database turns out to have expired. The
+  /// screen that supplies it owns where the user goes next — the server-setup
+  /// screen closes the sign-in screens and shows the message, where another
+  /// server or database can be picked. Without one (re-signing in from the
+  /// account list, where no such screen is beneath this one) the message is
+  /// shown inline under the form instead.
+  final void Function(String message)? onDatabaseExpired;
+
   const CredentialsScreen({
     super.key,
     required this.url,
     required this.database,
     this.isAddingAccount = false,
     this.prefilledUsername,
+    this.onDatabaseExpired,
   });
 
   @override
@@ -50,6 +66,12 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
   /// General/inline error shown under fields
   String? inlineError;
 
+  /// Set by [_addNewAccount] when the account being added was refused for a
+  /// reason that has to be shown as a blocking dialog instead of inline text.
+  bool _lastAddAccountModuleMissing = false;
+  AccessDenial? _lastAddAccountDenial;
+  bool _lastAddAccountExpired = false;
+
   /// Focus management
   final FocusNode _emailFocus = FocusNode();
   final FocusNode _passwordFocus = FocusNode();
@@ -61,7 +83,11 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
 
     /// Set the URL and database from the previous screen
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _provider.urlController.text = widget.url;
+      // `widget.url` already includes its protocol. Let the provider split
+      // it into protocol + host instead of placing `https://...` in the host
+      // controller, which would later build a malformed URL for OTP/session
+      // restoration.
+      _provider.setUrlFromFullUrl(widget.url);
       _provider.setDatabase(widget.database);
 
       /// Set prefilled username if provided
@@ -79,6 +105,26 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
         }
       }
     });
+  }
+
+  /// Access Denied retains its existing behavior: abandon the whole Add
+  /// Account flow and return to the account that launched it.
+  void _returnToPreviousAccount() {
+    final navigator = Navigator.of(context);
+    for (var i = 0; i < 2 && navigator.canPop(); i++) {
+      navigator.pop();
+    }
+  }
+
+  /// The password was accepted but the database's subscription has expired.
+  /// Not a dialog: the account was fine, and retyping nothing here can help.
+  void _showDatabaseExpired(String message) {
+    final onExpired = widget.onDatabaseExpired;
+    if (onExpired != null) {
+      onExpired(message);
+      return;
+    }
+    setState(() => inlineError = message);
   }
 
   /// Unified submit handler used by both the Sign In button and Enter key on password field
@@ -101,18 +147,64 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
     }
 
     if (widget.isAddingAccount) {
+      _lastAddAccountModuleMissing = false;
+      _lastAddAccountDenial = null;
+      _lastAddAccountExpired = false;
+
       final success = await _addNewAccount(provider);
       if (!mounted) return;
       if (success) {
-        /// Navigation to HomeScaffold is handled in _addNewAccount
+        await HapticsService.success();
+        if (!mounted) return;
         setState(() {
           inlineError = null;
         });
-      } else {
-        await HapticFeedback.heavyImpact();
+      } else if (_lastAddAccountExpired) {
+        _showDatabaseExpired(DatabaseExpiredException.message);
+      } else if (_lastAddAccountDenial != null) {
+        final screenContext = context;
+        setState(() {
+          inlineError = null;
+          provider.errorMessage = null;
+        });
+        // Match the reference CredentialsScreen flow: the dialog owns the
+        // Add Account exit and returns to the account that started it.
+        showAccessDeniedDialog(
+          context,
+          denial: _lastAddAccountDenial!,
+          onClose: () {
+            final navigator = Navigator.of(screenContext);
+            for (var i = 0; i < 2 && navigator.canPop(); i++) {
+              navigator.pop();
+            }
+          },
+        );
+      } else if (_lastAddAccountModuleMissing) {
+        final screenContext = context;
+        setState(() {
+          inlineError = null;
+          provider.errorMessage = null;
+        });
+        showModuleMissingDialog(
+          context,
+          onClose: () {
+            final navigator = Navigator.of(screenContext);
+            for (var i = 0; i < 2 && navigator.canPop(); i++) {
+              navigator.pop();
+            }
+          },
+        );
+      } else if (provider.errorMessage != null) {
+        await HapticsService.error();
         if (!mounted) return;
         setState(() {
-          inlineError = provider.errorMessage ?? 'Failed to add account';
+          inlineError = provider.errorMessage;
+        });
+      } else {
+        // The attempt failed but deliberately left no message — the 2FA
+        // case, which has already pushed the OTP screen on top of this one.
+        setState(() {
+          inlineError = null;
         });
       }
     } else {
@@ -155,21 +247,54 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
             MaterialPageRoute(
               builder: (_) => TotpPage(
                 protocol: provider.selectedProtocol,
-                serverUrl: provider.urlController.text.trim(),
+                serverUrl: provider.getFullUrl(),
                 database: provider.database!,
                 username: provider.emailController.text.trim(),
                 password: provider.passwordController.text.trim(),
                 addaccount: widget.isAddingAccount,
+                onDatabaseExpired: widget.onDatabaseExpired,
               ),
             ),
           );
           break;
+        case LoginResult.databaseExpired:
+          _showDatabaseExpired(
+            provider.errorMessage ?? DatabaseExpiredException.message,
+          );
+          break;
         case LoginResult.invalidCredentials:
-          setState(() => inlineError = 'Invalid username or password');
+          setState(
+            () => inlineError =
+                provider.errorMessage ?? 'Invalid username or password',
+          );
           break;
 
         case LoginResult.networkError:
-          setState(() => inlineError = 'Network error');
+          setState(
+            () => inlineError = provider.errorMessage ?? 'Network error',
+          );
+          break;
+
+        // Both refusals below are shown as blocking dialogs rather than inline
+        // text: the user cannot fix either by retyping the form, so the message
+        // must not be something they can scroll past.
+        case LoginResult.moduleMissing:
+          setState(() {
+            inlineError = null;
+            provider.errorMessage = null;
+          });
+          showModuleMissingDialog(context);
+          break;
+
+        case LoginResult.accessDenied:
+          setState(() {
+            inlineError = null;
+            provider.errorMessage = null;
+          });
+          showAccessDeniedDialog(
+            context,
+            denial: provider.accessDenial ?? AccessDenial.noExpenseAccess,
+          );
           break;
       }
     }
@@ -184,6 +309,12 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
   }
 
   Future<bool> _addNewAccount(LoginProvider provider) async {
+    // Cleared up front the same way [LoginProvider.login] clears it, so a
+    // message left over from the previous attempt cannot be shown while this
+    // one is still running.
+    provider.errorMessage = null;
+    provider.setBusy(true);
+
     try {
       /// Mark as account operation to prevent biometric prompt
       final biometricContext = BiometricContextService();
@@ -201,6 +332,21 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
 
       /// Ensure URL has scheme to avoid: Bad state: Cannot use origin without a scheme
       serverUrl = _ensureScheme(serverUrl);
+
+      // A server that hides its database list and picks its own: the name is
+      // read through its login form.
+      if (serverUrl.isNotEmpty && database.isEmpty) {
+        final resolved = await provider.resolveServerDatabase(
+          serverUrl: serverUrl,
+          userLogin: provider.emailController.text.trim(),
+          password: provider.passwordController.text,
+        );
+        if (!resolved) {
+          biometricContext.endAccountOperation('add_account');
+          return false;
+        }
+        database = provider.database!;
+      }
 
       if (serverUrl.isEmpty || database.isEmpty) {
         provider.errorMessage =
@@ -223,6 +369,37 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
         biometricContext.endAccountOperation('add_account');
         return false;
       }
+
+      // `authenticate` already made the new session active inside
+      // OdooSessionManager, so every refusal below has to put the previous
+      // account back before returning — otherwise a rejected "add account"
+      // would silently sign the user out of the account they were using.
+      final accessService = ExpenseAccessService();
+
+      final expenseInstalled = await accessService.isExpenseModuleInstalled();
+
+      if (!expenseInstalled) {
+        if (current != null) {
+          await OdooSessionManager.updateSession(current);
+        }
+
+        _lastAddAccountModuleMissing = true;
+        biometricContext.endAccountOperation('add_account');
+        provider.errorMessage = null;
+        return false;
+      }
+
+      final denial = await accessService.checkUserAccess();
+      if (denial != null) {
+        if (current != null) {
+          await OdooSessionManager.updateSession(current);
+        }
+        biometricContext.endAccountOperation('add_account');
+        _lastAddAccountDenial = denial;
+        provider.errorMessage = denial.message;
+        return false;
+      }
+
       final client = await OdooSessionManager.getClientEnsured();
 
       final userCompanies = await OdooSessionManager.getAllowedCompaniesList();
@@ -238,11 +415,18 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
       await OdooSessionManager.updateSession(fixedSession);
       sessionService.updateSession(fixedSession);
 
+      // Register the validated account before making it current. This is the
+      // same order used by the To-do app and by this app's OTP path, so the
+      // account switcher and OdooSessionManager always describe the same
+      // active account.
+      await sessionService.storeAccount(
+        fixedSession,
+        provider.passwordController.text,
+        markAsCurrent: true,
+      );
+
       Provider.of<CommonProvider>(context, listen: false).reset();
       Provider.of<ExpenseProvider>(context, listen: false).reset();
-
-      /// Store the new account and mark as current
-
 
       /// Persist server URL history and server->database mapping for reuse
       try {
@@ -259,15 +443,13 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
 
         /// Save mapping: server -> database
         await prefs.setString('server_db_$serverUrl', database);
+        await OdooServerDatabase.rememberDatabase(serverUrl, database);
       } catch (_) {
         /// Non-fatal: ignore persistence errors
       }
 
       /// Switch to the new account
       await sessionService.switchToAccount(fixedSession);
-
-      /// Navigate to AppEntry so startup checks (including inventory module check)
-      /// can run and show MissingInventoryScreen if needed.
 
       if (mounted) {
         Navigator.of(context).pushAndRemoveUntil(
@@ -278,35 +460,45 @@ class _CredentialsScreenState extends State<CredentialsScreen> {
 
       biometricContext.endAccountOperation('add_account');
       return true;
+    } on DatabaseExpiredException {
+      // `authenticate` refuses before it publishes anything, so unlike the
+      // module and access refusals above there is no previous account to put
+      // back.
+      provider.errorMessage = DatabaseExpiredException.message;
+      _lastAddAccountExpired = true;
+      BiometricContextService().endAccountOperation('add_account');
+      return false;
     } catch (e) {
-      final msg = e.toString().toLowerCase();
-
-      if (msg.contains('type \'null\'') &&
-          msg.contains('map<string') &&
-          !msg.contains('html') &&
-          !msg.contains('502') &&
-          !msg.contains('timeout')) {
+      if (isTwoFactorError(e)) {
         Navigator.push(
           context,
           MaterialPageRoute(
             builder: (_) => TotpPage(
               protocol: provider.selectedProtocol,
-              serverUrl: provider.urlController.text.trim(),
+              serverUrl: provider.getFullUrl(),
               database: provider.database!,
               username: provider.emailController.text.trim(),
               password: provider.passwordController.text.trim(),
               addaccount: widget.isAddingAccount,
+              onDatabaseExpired: widget.onDatabaseExpired,
             ),
           ),
         );
         provider.errorMessage = 'Account protected by 2FA';
         return false;
       }
-      provider.errorMessage = 'Failed to add account: ${e.toString()}';
+      provider.errorMessage = authFailureMessage(
+        e,
+        fallback:
+            'Failed to add account. Please check your credentials and '
+            'server settings.',
+      );
       final biometricContext = BiometricContextService();
       biometricContext.endAccountOperation('add_account');
 
       return false;
+    } finally {
+      provider.setBusy(false);
     }
   }
 

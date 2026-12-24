@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart' show TextFormField, MaterialApp, Key;
+import 'package:flutter/material.dart' show TextField, MaterialApp, Key;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobo_expenses/features/home/category/categories_screen.dart';
 import 'package:mobo_expenses/model/categories_full.dart';
@@ -22,6 +22,7 @@ void main() {
 
     when(() => commonProvider.isLoading).thenReturn(false);
     when(() => commonProvider.productCategoryLoading).thenReturn(false);
+    when(() => commonProvider.productCategory).thenReturn([]);
     when(() => commonProvider.isLoading).thenReturn(false);
     when(() => commonProvider.canGoPrevious).thenReturn(false);
     when(() => commonProvider.canGoNext).thenReturn(false);
@@ -81,7 +82,7 @@ void main() {
     await tester.tap(editing);
     await tester.pump();
     await tester.pump(const Duration(seconds: 5));
-    final fields = find.byType(TextFormField);
+    final fields = find.byType(TextField);
     expect(fields, findsWidgets);
     final button = find.byKey(Key("button_container"));
     expect(button, findsWidgets);

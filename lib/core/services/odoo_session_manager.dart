@@ -4,11 +4,18 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:mobo_expenses/core/services/session_service.dart';
 import 'package:odoo_rpc/odoo_rpc.dart';
+import '../network/odoo_http_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
 import '../models/appsession.dart';
+import '../utils/database_expiry.dart';
+import '../utils/odoo_version.dart';
 import 'secure_storage_service.dart';
 import 'connectivity_service.dart';
+import 'sign_out_scope.dart';
+import 'expense_access_service.dart';
+import '../constants/keys/global_keys.dart';
+import '../routing/app_routes.dart';
 
 enum LoginStatus { success, twoFactorEnabled, failed }
 
@@ -49,6 +56,16 @@ class OdooSessionManager {
         errorStr.contains('connection refused');
   }
 
+  /// The session id lives in secure storage, not in the SharedPreferences keys
+  /// the sign-out paths clear, so it has to be removed on its own.
+  static Future<void> _forgetSecureSessionId() async {
+    try {
+      await SecureStorageService.instance.deleteSessionId(
+        SecureStorageService.currentSessionIdKey,
+      );
+    } catch (_) {}
+  }
+
   static Future<void> forceResetSession() async {
     _client = null;
     _cachedSession = null;
@@ -71,6 +88,7 @@ class OdooSessionManager {
     for (final k in keys) {
       await prefs.remove(k);
     }
+    await _forgetSecureSessionId();
 
     ConnectivityService.instance.setCurrentServerUrl(null);
   }
@@ -85,7 +103,7 @@ class OdooSessionManager {
       await ConnectivityService.instance.ensureInternetOrThrow();
       await ConnectivityService.instance.ensureServerReachable(saved.serverUrl);
 
-      final OdooClient client = OdooClient(
+      final OdooClient client = buildOdooClient(
         saved.serverUrl,
         sessionId: saved.odooSession,
       );
@@ -149,7 +167,10 @@ class OdooSessionManager {
       final saved = await AppSessionData.fromPrefs();
       if (saved == null) return null;
 
-      final client = OdooClient(saved.serverUrl, sessionId: saved.odooSession);
+      final client = buildOdooClient(
+        saved.serverUrl,
+        sessionId: saved.odooSession,
+      );
       _client = client;
 
       try {
@@ -167,9 +188,18 @@ class OdooSessionManager {
         if (info != null && info['uid'] != null && info['uid'] != false) {
           _client = client;
 
-          final newVersion = info['server_version']?.toString() ?? '';
+          // `server_version` here is the dotted form ("19.0", "saas~18.4"),
+          // while the session that was saved at login carries the bare major
+          // from `server_version_info`. Both are reduced to the major before
+          // they are compared, so a refresh no longer rewrites the stored
+          // version into a different spelling of the same server on every
+          // single call.
+          final newVersion = OdooVersion.normalize(
+            info['server_version'] ?? info['server_version_info'],
+          );
           if (newVersion.isNotEmpty &&
-              newVersion != saved.odooSession.serverVersion) {
+              newVersion !=
+                  OdooVersion.normalize(saved.odooSession.serverVersion)) {
             final updatedOdooSession = OdooSession(
               id: saved.odooSession.id,
               userId: saved.odooSession.userId,
@@ -185,8 +215,12 @@ class OdooSessionManager {
               serverVersion: newVersion,
             );
 
+            // `version` is updated alongside the session's own
+            // `serverVersion`: they are read interchangeably across the app,
+            // and updating only one left the two disagreeing about the server.
             final updatedSession = saved.copyWith(
               odooSession: updatedOdooSession,
+              version: newVersion,
             );
             await updatedSession.saveToPrefs();
             _cachedSession = updatedSession;
@@ -208,29 +242,13 @@ class OdooSessionManager {
         }
       }
 
-      final odooSession = await client.authenticate(
-        saved.database,
-        saved.userLogin,
-        saved.password,
-      );
-
-      final sessionData = AppSessionData(
-        odooSession: odooSession,
-        password: saved.password,
-        serverUrl: saved.serverUrl,
-        database: saved.database,
-        expiresAt: DateTime.now().add(const Duration(hours: 24)),
-        selectedCompanyId: saved.selectedCompanyId,
-        allowedCompanyIds: saved.allowedCompanyIds,
-        version: saved.version
-      );
-
-      _client = client;
-      _cachedSession = sessionData;
-      _lastAuthTime = DateTime.now();
-      ConnectivityService.instance.setCurrentServerUrl(saved.serverUrl);
-
-      return sessionData;
+      // Odoo no longer knows this session: it was ended from Preferences →
+      // Security → Devices, or the server moved to another database. The saved
+      // password is deliberately not replayed to bring it back; the user signs
+      // in again, as in a browser.
+      _cachedSession = saved;
+      await _endSession(navigate: false);
+      return null;
     } catch (e) {
       final saved = await AppSessionData.fromPrefs();
       if (saved != null) {
@@ -257,6 +275,7 @@ class OdooSessionManager {
     required String password,
     bool autoLoadCompanies = true,
     bool otp = false,
+    bool usesTwoFactor = false,
     OdooClient? odooClient,
   }) async {
     /// Validate inputs
@@ -281,7 +300,7 @@ class OdooSessionManager {
 
     OdooClient client;
     if (!otp) {
-      client = OdooClient(normalizedUrl);
+      client = buildOdooClient(normalizedUrl);
     } else {
       client = odooClient!;
     }
@@ -298,6 +317,14 @@ class OdooSessionManager {
           );
         } else {
           odooSession = client.sessionId!;
+        }
+
+        // First thing after the password is accepted — Odoo only tells an
+        // authenticated user the expiry — and before the companies are read,
+        // the session is built or a single preference is written, so a
+        // refused database leaves nothing behind to roll back.
+        if (await DatabaseExpiry.isExpired(client)) {
+          throw const DatabaseExpiredException();
         }
 
         int? selectedCompanyId;
@@ -338,7 +365,8 @@ class OdooSessionManager {
           selectedCompanyId: selectedCompanyId, // will be 1 in your forced case
           allowedCompanyIds: allowedCompanyIds, // will contain 1
           isStockUser: isStockUser,
-          version: odooSession.serverVersion,
+          version: OdooVersion.normalize(odooSession.serverVersion),
+          usesTwoFactor: usesTwoFactor,
         );
 
         await sessionData.saveToPrefs();
@@ -351,12 +379,19 @@ class OdooSessionManager {
         _cachedSession = sessionData;
         _lastAuthTime = DateTime.now();
 
+        // A new session is live, so failures are worth reporting again
+        // straight away rather than waiting out the sign-out grace period.
+        SignOutScope.end();
+
         ConnectivityService.instance.setCurrentServerUrl(normalizedUrl);
         _onSessionUpdated?.call(sessionData);
 
-
         return LoginStatus.success;
       } catch (e) {
+        // Not a failed login: the account was fine. Wrapped as one below, it
+        // would be reported as bad credentials.
+        if (e is DatabaseExpiredException) rethrow;
+
         /// Handle HTML response error
         if (e is FormatException && e.toString().contains('<html>')) {
           throw Exception(
@@ -470,7 +505,7 @@ class OdooSessionManager {
     await ConnectivityService.instance.ensureInternetOrThrow();
     await ConnectivityService.instance.ensureServerReachable(normalizedUrl);
 
-    final client = OdooClient(normalizedUrl);
+    final client = buildOdooClient(normalizedUrl);
 
     for (int attempt = 1; attempt <= _maxRetries; attempt++) {
       try {
@@ -480,6 +515,42 @@ class OdooSessionManager {
           password,
         );
 
+        // Before anything below, and in particular before the session is
+        // published: this method is also the add-account and switch-account
+        // sign-in, where publishing it would make a refused database the
+        // active account.
+        if (await DatabaseExpiry.isExpired(client)) {
+          throw const DatabaseExpiredException();
+        }
+
+        // Read before the session is published, because the access checks
+        // the add-account flow runs next go through callKwWithCompany —
+        // which, on a session with no companies of its own, falls back to
+        // the `selected_allowed_company_ids` preference. That preference
+        // still holds the *previous* account's companies, so the new user's
+        // very first calls were made naming companies they have no access
+        // to, and Odoo refused them. The refusal surfaced as "this user
+        // account does not have To-do access" for an account that logs in
+        // perfectly well on its own — the plain login path never hit it
+        // because loginAndSaveSession already fills these in here.
+        var allowedCompanyIds = <int>[];
+        int? selectedCompanyId;
+        try {
+          final userInfo = await _fetchUserCompanies(
+            client,
+            odooSession.userId,
+          );
+          final fetchedAllowed =
+              (userInfo['company_ids'] as List?)?.cast<int>() ?? [];
+          if (fetchedAllowed.isNotEmpty) {
+            selectedCompanyId = userInfo['company_id'] ?? fetchedAllowed.first;
+            allowedCompanyIds = fetchedAllowed;
+          }
+        } catch (_) {
+          // Left empty rather than guessed: an empty list sends no
+          // allowed_company_ids at all, which is the server's own default,
+          // where a wrong guess would deny the user outright.
+        }
 
         final sessionData = AppSessionData(
           odooSession: odooSession,
@@ -487,11 +558,19 @@ class OdooSessionManager {
           serverUrl: normalizedUrl,
           database: database,
           expiresAt: DateTime.now().add(const Duration(hours: 24)),
-          selectedCompanyId: odooSession.companyId,
-          allowedCompanyIds: [odooSession.companyId]
+          selectedCompanyId: selectedCompanyId,
+          allowedCompanyIds: allowedCompanyIds,
         );
 
         _cachedSession = sessionData;
+        // Without these, getClientEnsured() — used by every RPC call,
+        // including the module and access checks the add-account flow runs
+        // right after this returns — would keep serving the previous
+        // account's still-fresh-by-cache-duration _client instead of the
+        // one just authenticated here, silently checking the wrong
+        // account until something else happened to reset _client.
+        _client = client;
+        _lastAuthTime = DateTime.now();
         ConnectivityService.instance.setCurrentServerUrl(normalizedUrl);
 
         final prefs = await SharedPreferences.getInstance();
@@ -499,6 +578,8 @@ class OdooSessionManager {
         await prefs.setString('lastDatabase', database);
         return sessionData;
       } catch (e) {
+        if (e is DatabaseExpiredException) rethrow;
+
         if (e is FormatException && e.toString().contains('<html>')) {
           throw Exception(
             'Server returned HTML instead of JSON. Please check server URL.',
@@ -536,63 +617,150 @@ class OdooSessionManager {
     _onSessionUpdated?.call(newSession);
   }
 
-  /// Refresh expired session by re-authenticating
+  /// Whether [session] can be renewed from the stored password alone.
+  ///
+  /// False for an account protected by a second factor: Odoo will not return a
+  /// usable session for one from the password, so replaying it would burn a
+  /// round trip and still leave the user signed out. Such a session has to go
+  /// back through the TOTP screen instead.
+  static bool canRefreshSilently(AppSessionData session) =>
+      !session.usesTwoFactor;
+
+  /// Re-checks the current session with Odoo and extends its local lifetime.
+  ///
+  /// Never signs in again with the saved password: a session Odoo has ended
+  /// (Devices → Log out, a password change, a `db_name` change) stays ended.
+  /// Returns false, after signing the user out, when the session is gone, and
+  /// false without signing out when the server cannot be reached.
   static Future<bool> refreshSession() async {
     final session = await getCurrentSession();
-    if (session == null || session.userLogin.isEmpty) {
+    if (session == null) return false;
+
+    try {
+      if (!await _verifySharedSession()) {
+        await _endSession();
+        return false;
+      }
+    } on Object catch (e) {
+      if (_isNetworkError(e)) return false;
+      rethrow;
+    }
+
+    final refreshed = session.copyWith(
+      expiresAt: DateTime.now().add(const Duration(hours: 24)),
+    );
+    _cachedSession = refreshed;
+    _lastAuthTime = DateTime.now();
+    await refreshed.saveToPrefs();
+    return true;
+  }
+
+  // -- Ended sessions ------------------------------------------------------
+
+  static const String sessionEndedMessage =
+      'Your session has expired. Please sign in again.';
+
+  static Future<bool>? _verifying;
+  static bool _ending = false;
+
+  /// True for the error thrown to callers once the session has been ended.
+  /// The user is already being taken to the sign-in screen, so a caller that
+  /// does not catch it (a pull-to-refresh, say) has nothing left to report.
+  static bool isSessionEndedError(Object e) =>
+      e is OdooSessionExpiredException && e.message == sessionEndedMessage;
+
+  static bool _isNetworkError(Object e) =>
+      e is SocketException ||
+      e is TimeoutException ||
+      e is http.ClientException ||
+      e is NoInternetException ||
+      e is ServerUnreachableException;
+
+  /// Whether a failed call may mean Odoo ended the session. None of these
+  /// proves it on its own (a proxy's HTML error page also fails to parse), so
+  /// the answer is confirmed with [_sessionStillValid].
+  static bool _mayBeEndedSession(Object e) =>
+      e is OdooSessionExpiredException ||
+      e is FormatException ||
+      _isAuthError(e);
+
+  /// One check shared by every call that fails at the same moment.
+  static Future<bool> _verifySharedSession() =>
+      _verifying ??= _sessionStillValid().whenComplete(() => _verifying = null);
+
+  /// Asks Odoo directly who this session belongs to. True only when it is
+  /// still the signed-in user. An unreachable server throws, so an outage is
+  /// never taken for a logout.
+  static Future<bool> _sessionStillValid() async {
+    final session = _cachedSession ?? await AppSessionData.fromPrefs();
+    if (session == null) return false;
+    final client =
+        _client ??
+        buildOdooClient(session.serverUrl, sessionId: session.odooSession);
+    try {
+      final info = await client.callRPC(
+        '/web/session/get_session_info',
+        'call',
+        {},
+      );
+      final uid = info is Map ? info['uid'] : null;
+      final alive = uid is int && uid > 0 && uid == session.userId;
+      if (alive) await _adoptRotatedSessionId(client);
+      return alive;
+    } on Object catch (e) {
+      if (_isNetworkError(e)) rethrow;
       return false;
     }
-    // Prevent concurrent refresh attempts
-    if (_isRefreshing) {
-      await Future.delayed(const Duration(milliseconds: 500));
-      return await isSessionValid();
+  }
+
+  /// Odoo gives an active session a new id every few hours and deletes the
+  /// old one shortly after. `odoo_rpc` follows the new id in memory; this
+  /// saves it, or the next launch and logout would use a deleted id.
+  static Future<void> _adoptRotatedSessionId(OdooClient client) async {
+    final rotated = client.sessionId;
+    final current = _cachedSession;
+    if (rotated == null || current == null || rotated.id == current.sessionId) {
+      return;
     }
-
-    _isRefreshing = true;
+    final updated = current.copyWith(
+      odooSession: current.odooSession.updateSessionId(rotated.id),
+    );
+    _cachedSession = updated;
     try {
-      final session = await getCurrentSession();
+      await updated.saveToPrefs();
+    } catch (_) {}
+  }
 
-      if (session == null) {
-        throw StateError('No Odoo session available. Please login.');
-      }
+  /// Checks the session when the app returns to the foreground and signs out
+  /// if Odoo has ended it while the app was away.
+  static Future<void> verifySession() async {
+    if (_cachedSession == null && await AppSessionData.fromPrefs() == null) {
+      return;
+    }
+    try {
+      if (!await _verifySharedSession()) await _endSession();
+    } catch (_) {
+      // Unreachable server: stay signed in.
+    }
+  }
 
-      try {
-        await ConnectivityService.instance.ensureInternetOrThrow();
-        await ConnectivityService.instance.ensureServerReachable(
-          session.serverUrl,
+  /// Signs out because Odoo ended the session, once however many calls
+  /// noticed, and opens the sign-in flow with the reason. The session is
+  /// already gone on the server, so nothing is destroyed there.
+  static Future<void> _endSession({bool navigate = true}) async {
+    if (_ending) return;
+    _ending = true;
+    try {
+      await logout(destroyOnServer: false);
+      ExpenseAccessService.setPendingSignOutMessage(sessionEndedMessage);
+      if (navigate) {
+        navigatorKey.currentState?.pushNamedAndRemoveUntil(
+          AppRoutes.serverSetup,
+          (route) => false,
         );
-
-        final client = OdooClient(session.serverUrl);
-        final newOdooSession = await client.authenticate(
-          session.database,
-          session.userLogin,
-          session.password,
-        );
-
-        _client = client;
-
-        final refreshedSession = session.copyWith(
-          odooSession: newOdooSession,
-          expiresAt: DateTime.now().add(const Duration(hours: 24)),
-        );
-
-        _cachedSession = refreshedSession;
-        _lastAuthTime = DateTime.now();
-        await refreshedSession.saveToPrefs();
-        _onSessionUpdated?.call(refreshedSession);
-
-        ConnectivityService.instance.setCurrentServerUrl(
-          refreshedSession.serverUrl,
-        );
-
-        return true;
-      } on NoInternetException catch (e) {
-        return false;
-      } on ServerUnreachableException catch (e) {
-        return false;
       }
     } finally {
-      _isRefreshing = false;
+      Future.delayed(const Duration(seconds: 3), () => _ending = false);
     }
   }
 
@@ -618,7 +786,7 @@ class OdooSessionManager {
       final refreshed = await refreshSession();
       if (!refreshed) {
         if (_client == null) {
-          _client = OdooClient(session.serverUrl);
+          _client = buildOdooClient(session.serverUrl);
         }
 
         return _client!;
@@ -645,9 +813,12 @@ class OdooSessionManager {
       OdooClient client;
       final saved = await AppSessionData.fromPrefs();
       if (saved != null) {
-        client = OdooClient(session.serverUrl, sessionId: session.odooSession);
+        client = buildOdooClient(
+          session.serverUrl,
+          sessionId: session.odooSession,
+        );
       } else {
-        client = OdooClient(session.serverUrl);
+        client = buildOdooClient(session.serverUrl);
 
         /// Retry authentication on transient failures
         for (int attempt = 1; attempt <= _maxRetries; attempt++) {
@@ -679,40 +850,42 @@ class OdooSessionManager {
 
       return client;
     } on NoInternetException catch (e) {
-      final client = OdooClient(session.serverUrl);
+      final client = buildOdooClient(session.serverUrl);
       _client = client;
       return client;
     } on ServerUnreachableException catch (e) {
-      final client = OdooClient(session.serverUrl);
+      final client = buildOdooClient(session.serverUrl);
       _client = client;
       return client;
     }
   }
 
-  /// Execute action with auto session refresh on auth errors
+  /// Runs [action]. When it fails in a way that could mean Odoo ended the
+  /// session, asks Odoo; a live session retries once, a dead one signs the
+  /// user out. A network failure leaves the user signed in.
   static Future<T> callWithSession<T>(
     Future<T> Function(OdooClient client) action,
   ) async {
     final client = await getClientEnsured();
 
     try {
-      return await action(client);
+      final result = await action(client);
+      await _adoptRotatedSessionId(client);
+      return result;
     } catch (e) {
-      /// Don't retry on connectivity issues
-      if (e is NoInternetException || e is ServerUnreachableException) {
-        rethrow;
+      if (_isNetworkError(e) || !_mayBeEndedSession(e)) rethrow;
+
+      final alive = await _verifySharedSession();
+      if (!alive) {
+        await _endSession();
+        throw OdooSessionExpiredException(sessionEndedMessage);
       }
 
-      /// Retry once on auth errors
-      if (_isAuthError(e)) {
-        final refreshed = await refreshSession();
-        if (refreshed) {
-          final newClient = await getClientEnsured();
-          return await action(newClient);
-        } else {}
-      }
-
-      rethrow;
+      // The session holds: one more try, and a second failure is an ordinary
+      // error, not a logout.
+      final result = await action(client);
+      await _adoptRotatedSessionId(client);
+      return result;
     }
   }
 
@@ -978,14 +1151,18 @@ class OdooSessionManager {
     if (selectedCompany != null) {
       ctx['company_id'] = selectedCompany;
 
-      /// Ensure selected company is in allowed companies
-      List<int> finalAllowed = [...(allowed ?? [])];
-      if (!finalAllowed.contains(selectedCompany)) {
-        finalAllowed.add(selectedCompany);
-      }
-
-      /// Deduplicate and set
-      ctx['allowed_company_ids'] = <int>{...finalAllowed}.toList();
+      // The selected company goes FIRST, not appended. Odoo derives
+      // `env.company` from `allowed_company_ids[0]` and ignores the
+      // `company_id` context key entirely for that purpose. Appending meant
+      // that for a user allowed [1, 3] who had selected 3, every call still
+      // ran with `env.company` = 1 — so anything the server scopes to the
+      // active company silently used the wrong one: expense sheets, journals,
+      // products, taxes and sequences alike. `hr`'s `res.users.employee_id`,
+      // for instance, is computed as the employee whose
+      // `company_id == env.company.id`, which is why it read back as `false`
+      // for a user who plainly has an employee record.
+      final rest = {...allowed}..remove(selectedCompany);
+      ctx['allowed_company_ids'] = <int>[selectedCompany, ...rest];
     }
 
     kwargs['context'] = ctx;
@@ -995,7 +1172,12 @@ class OdooSessionManager {
   }
 
   /// Logout and clear session
-  static Future<void> logout() async {
+  static Future<void> logout({bool destroyOnServer = true}) async {
+    // Opened before anything is torn down: requests already in flight on the
+    // screens behind the logout dialog will fail as soon as the session goes,
+    // and their errors must not surface over the login screen.
+    SignOutScope.begin();
+
     /// Clear password from secure storage
     final session = _cachedSession ?? await getCurrentSession();
     if (session?.userId != null) {
@@ -1003,6 +1185,11 @@ class OdooSessionManager {
         'session_password_${session!.userId}',
       );
     }
+
+    // The id Odoo knows now, which is not necessarily the one signed in with:
+    // it is replaced every few hours, and ending the old one ends nothing.
+    final endingId = _client?.sessionId?.id ?? session?.sessionId;
+    final endingUrl = session?.serverUrl;
 
     _client = null;
     _cachedSession = null;
@@ -1029,8 +1216,47 @@ class OdooSessionManager {
     for (final key in keysToRemove) {
       await prefs.remove(key);
     }
+    await _forgetSecureSessionId();
 
     _onSessionCleared?.call();
+
+    // Not awaited: the phone is signed out at once, even if the server is slow
+    // or down.
+    if (destroyOnServer && endingId != null && endingUrl != null) {
+      unawaited(destroyServerSession(endingUrl, endingId));
+    }
+  }
+
+  /// Ends [sessionId] on the Odoo server (`/web/session/destroy`), so it
+  /// leaves the Devices list as it does when a browser logs out. Best effort.
+  static Future<void> destroyServerSession(
+    String serverUrl,
+    String sessionId,
+  ) async {
+    final client = OdooHttpClient();
+    try {
+      var base = serverUrl.trim();
+      while (base.endsWith('/')) {
+        base = base.substring(0, base.length - 1);
+      }
+      await client
+          .post(
+            Uri.parse('$base/web/session/destroy'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Cookie': 'session_id=$sessionId',
+            },
+            body: jsonEncode({
+              'jsonrpc': '2.0',
+              'method': 'call',
+              'params': <String, dynamic>{},
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+    } catch (_) {
+    } finally {
+      client.close();
+    }
   }
 
   /// Clear cached client
@@ -1065,8 +1291,10 @@ class OdooSessionManager {
     OdooClient client,
     OdooSession session,
     String serverUrl,
-    String password,
-  ) async {
+    String password, {
+    bool usesTwoFactor = false,
+    bool persist = true,
+  }) async {
     final sessionData = AppSessionData(
       odooSession: session,
       password: password,
@@ -1076,25 +1304,36 @@ class OdooSessionManager {
       selectedCompanyId: session.companyId,
       isStockUser: false,
       allowedCompanyIds: session.allowedCompanies.map((s) => s.id).toList(),
+      version: OdooVersion.normalize(session.serverVersion),
+      usesTwoFactor: usesTwoFactor,
     );
 
-    await sessionData.saveToPrefs();
+    if (persist) {
+      await sessionData.saveToPrefs();
 
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('lastServerUrl', serverUrl);
-    await prefs.setString('lastDatabase', session.dbName);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('lastServerUrl', serverUrl);
+      await prefs.setString('lastDatabase', session.dbName);
 
-    _client = client;
-    _cachedSession = sessionData;
-    _lastAuthTime = DateTime.now();
+      _client = client;
+      _cachedSession = sessionData;
+      _lastAuthTime = DateTime.now();
 
-    final sessionService = SessionService.instance;
-    await sessionService.storeAccount(sessionData, password);
+      final sessionService = SessionService.instance;
+      await sessionService.storeAccount(sessionData, password);
 
-    /// Switch to the newly added account
-    await sessionService.switchToAccount(sessionData);
+      /// Switch to the newly added account
+      await sessionService.switchToAccount(sessionData);
 
-    ConnectivityService.instance.setCurrentServerUrl(serverUrl);
-    _onSessionUpdated?.call(sessionData);
+      ConnectivityService.instance.setCurrentServerUrl(serverUrl);
+      _onSessionUpdated?.call(sessionData);
+    } else {
+      // Only update in-memory client/cache without persisting or storing
+      _client = client;
+      _cachedSession = sessionData;
+      _lastAuthTime = DateTime.now();
+      ConnectivityService.instance.setCurrentServerUrl(serverUrl);
+      _onSessionUpdated?.call(sessionData);
+    }
   }
 }

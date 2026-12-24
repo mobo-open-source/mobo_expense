@@ -34,6 +34,7 @@ void main() {
       () => expenseProvider.gettingSearchedExpense(
         any(),
         admin: any(named: 'admin'),
+        filter: any(named: 'filter'),
         reset: any(named: 'reset'),
       ),
     ).thenAnswer((_) async {});
@@ -50,7 +51,7 @@ void main() {
     );
 
     expect(find.byType(TextField), findsOneWidget);
-    expect(find.text('Search expense...'), findsOneWidget);
+    expect(find.text('Search by expense'), findsOneWidget);
   });
   testWidgets('Typing in search field triggers search API', (
     WidgetTester tester,
@@ -59,6 +60,7 @@ void main() {
       () => expenseProvider.gettingSearchedExpense(
         any(),
         admin: any(named: 'admin'),
+        filter: any(named: 'filter'),
         reset: any(named: 'reset'),
       ),
     ).thenAnswer((_) async {});
@@ -76,10 +78,17 @@ void main() {
     expect(searchField, findsOneWidget);
     await tester.enterText(searchField, 'food');
     await tester.pump();
+    // Typing is debounced: the server is asked once it has settled.
+    await tester.pump(const Duration(seconds: 1));
+    // The filter in force travels with the search now, so one call covers
+    // both rather than the screen choosing between two shapes.
     verify(
       () => expenseProvider.gettingSearchedExpense(
         'food',
-        admin: false,
+        // An administrator searches across everything and narrows with the
+        // filters; a plain user's search is scoped for them by the service.
+        admin: any(named: 'admin'),
+        filter: any(named: 'filter'),
         reset: true,
       ),
     ).called(1);

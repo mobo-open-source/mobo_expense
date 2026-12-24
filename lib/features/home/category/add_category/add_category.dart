@@ -1,21 +1,20 @@
 import 'dart:convert';
 import 'dart:typed_data';
-import 'package:card_loading/card_loading.dart';
-import 'package:dropdown_button2/dropdown_button2.dart';
+import 'package:mobo_expenses/shared/widgets/loaders/app_shimmer.dart';
 import 'package:flutter/material.dart';
+import '../../../../shared/widgets/forms/mobo_select_field.dart';
 import 'package:hugeicons/hugeicons.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:loading_animation_widget/loading_animation_widget.dart';
 import 'package:mobo_expenses/model/tax_model.dart';
 import 'package:mobo_expenses/provider/common_provider.dart';
 import 'package:provider/provider.dart';
 import '../../../../core/constants/constants.dart';
-import '../../../../core/utils/loading.dart';
+import '../../../../core/utils/show_back_dialog.dart';
 import '../../../../core/widgets/custom_card_h.dart';
-import '../../../../core/widgets/simple_card.dart';
 import '../../../../core/widgets/submit_button.dart';
 import '../../../../shared/widgets/snackbars/custom_snackbar.dart';
 import '../../home_screen.dart';
+import '../../../../shared/widgets/forms/mobo_text_field.dart';
 
 class AddCategoryScreen extends StatefulWidget {
   const AddCategoryScreen({super.key});
@@ -26,6 +25,13 @@ class AddCategoryScreen extends StatefulWidget {
 
 class _AddCategoryScreenState extends State<AddCategoryScreen> {
   final _formKey = GlobalKey<FormState>();
+  bool _submitting = false;
+
+  /// True only while the form's own lists (parent categories, taxes) load.
+  /// The shared `provider.isLoading` also flips on when the category is
+  /// submitted and the list is reloaded, which replaced the form with the
+  /// loading skeleton for a moment before leaving the page.
+  bool _initialLoading = true;
 
   final nameController = TextEditingController();
   final codeController = TextEditingController();
@@ -43,13 +49,51 @@ class _AddCategoryScreenState extends State<AddCategoryScreen> {
 
   bool get isFormValid => nameController.text.trim().isNotEmpty;
 
+  /// Whether leaving now would throw away something the user did. Everything
+  /// here starts empty, so anything present is theirs.
+  bool get _hasUnsavedInput =>
+      nameController.text.trim().isNotEmpty ||
+      codeController.text.trim().isNotEmpty ||
+      costController.text.trim().isNotEmpty ||
+      saleController.text.trim().isNotEmpty ||
+      descriptionController.text.trim().isNotEmpty ||
+      categoryController.text.isNotEmpty ||
+      selectedTax.isNotEmpty ||
+      selectedImage != null;
+
+  /// Asks before leaving a form that has been changed. True to leave.
+  Future<bool> _confirmDiscard() {
+    return showBackDialog(
+      context,
+      title: 'Discard changes?',
+      subtitle:
+          "You have unsaved changes that will be lost if you leave this page. "
+          "Are you sure you want to discard them?",
+      leftButtonName: "Stay",
+      rightButtonName: "Leave",
+      function: () {
+        Navigator.pop(context, true);
+      },
+    );
+  }
+
   @override
   void initState() {
     super.initState();
 
-    nameController.addListener(() {
-      setState(() {});
-    });
+    // Every field, not only the name: the back gate below has to notice a
+    // price or a note typed on its own.
+    for (final controller in [
+      nameController,
+      codeController,
+      costController,
+      saleController,
+      descriptionController,
+    ]) {
+      controller.addListener(() {
+        if (mounted) setState(() {});
+      });
+    }
 
     WidgetsBinding.instance.addPostFrameCallback((_) => _initialLoad());
   }
@@ -62,6 +106,7 @@ class _AddCategoryScreenState extends State<AddCategoryScreen> {
       await provider.getFullTaxWithoutCompany();
     } finally {
       provider.changingLoading(false);
+      if (mounted) setState(() => _initialLoading = false);
     }
   }
 
@@ -97,49 +142,144 @@ class _AddCategoryScreenState extends State<AddCategoryScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final provider = context.watch<CommonProvider>();
 
-    return Scaffold(
-      backgroundColor: isDark ? Colors.grey[900] : MoboColor.white,
-      appBar: AppBar(
+    return PopScope(
+      canPop: !_hasUnsavedInput,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+
+        final leave = await _confirmDiscard();
+        if (leave && context.mounted) Navigator.of(context).pop(result);
+      },
+      child: Scaffold(
         backgroundColor: isDark ? Colors.grey[900] : MoboColor.white,
-        elevation: 0,
-        title: Text(
-          "Create Category",
-          style: TextStyle(
-            color: isDark ? Colors.white : Colors.black,
-            fontWeight: FontWeight.w600,
-            fontSize: 20,
+        appBar: AppBar(
+          backgroundColor: isDark ? Colors.grey[900] : MoboColor.white,
+          elevation: 0,
+          title: Text(
+            "Create Category",
+            style: TextStyle(
+              color: isDark ? Colors.white : Colors.black,
+              fontWeight: FontWeight.w600,
+              fontSize: 20,
+            ),
+          ),
+          leading: IconButton(
+            icon: HugeIcon(
+              icon: HugeIcons.strokeRoundedArrowLeft01,
+              color: isDark ? Colors.white : Colors.black,
+            ),
+            // Through the same gate as the system back button.
+            onPressed: () => Navigator.maybePop(context),
           ),
         ),
-        leading: IconButton(
-          icon: HugeIcon(
-            icon: HugeIcons.strokeRoundedArrowLeft01,
-            color: isDark ? Colors.white : Colors.black,
-          ),
-          onPressed: () => Navigator.pop(context),
+        body: Padding(
+          // No bottom padding: the bar below supplies the gap above the
+          // button (12, as in the Events create form).
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+          child: _initialLoading
+              ? _buildLoading()
+              : _buildForm(isDark, provider),
         ),
-      ),
-      body: Padding(
-        padding: MoboPadding.pagePadding,
-        child: provider.isLoading
-            ? _buildLoading()
-            : _buildForm(isDark, provider),
+
+        // Pinned under the form rather than scrolled with it, so Create is
+        // always on screen however long the form is. Held back with the form
+        // while it is replaced by the loading skeleton.
+        bottomNavigationBar: _initialLoading
+            ? null
+            : Container(
+                color: isDark ? Colors.grey[900] : MoboColor.white,
+                child: SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+                    child: submitButton(
+                      title: "Create Category",
+                      color: isFormValid ? MoboColor.redColor : Colors.black,
+                      onclick: isFormValid ? _submit : null,
+                      active: isFormValid,
+                      isLoading: _submitting,
+                      loadingLabel: 'Creating category...',
+                    ),
+                  ),
+                ),
+              ),
       ),
     );
   }
 
   ///  Loading UI
   Widget _buildLoading() {
+    const radius = BorderRadius.all(Radius.circular(MoboRadius.card));
+    const margin = EdgeInsets.only(bottom: 20);
+    const gap = SizedBox(height: 15);
+
+    // Label line + input box, as drawn by MoboTextField.
+    Widget field({double height = 50}) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const ShimmerLine(width: 90, height: 13),
+        const SizedBox(height: 6),
+        ShimmerBox(height: height, borderRadius: BorderRadius.circular(12)),
+      ],
+    );
+
     return ListView(
-      children: List.generate(
-        5,
-        (_) => Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: CardLoading(
-            height: 180,
-            borderRadius: BorderRadius.circular(10),
+      physics: const NeverScrollableScrollPhysics(),
+      children: [
+        ShimmerCard(
+          padding: MoboPadding.pagePadding,
+          margin: margin,
+          borderRadius: radius,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const ShimmerLine(width: 170, height: 20),
+              gap,
+              field(),
+              gap,
+              field(),
+              const SizedBox(height: 25),
+              field(),
+            ],
           ),
         ),
-      ),
+        ShimmerCard(
+          padding: MoboPadding.pagePadding,
+          margin: margin,
+          borderRadius: radius,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const ShimmerLine(width: 80, height: 20),
+              gap,
+              field(),
+              gap,
+              field(),
+              const SizedBox(height: 25),
+              const ShimmerLine(width: 100, height: 14),
+              const SizedBox(height: 10),
+              ShimmerBox(height: 50, borderRadius: BorderRadius.circular(12)),
+            ],
+          ),
+        ),
+        ShimmerCard(
+          padding: MoboPadding.pagePadding,
+          margin: margin,
+          borderRadius: radius,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(height: 10),
+              const ShimmerLine(width: 150, height: 18),
+              const SizedBox(height: 20),
+              const ShimmerLine(width: 140, height: 14),
+              const SizedBox(height: 5),
+              ShimmerBox(height: 140, borderRadius: BorderRadius.circular(12)),
+              const SizedBox(height: 10),
+              field(height: 100),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -151,63 +291,50 @@ class _AddCategoryScreenState extends State<AddCategoryScreen> {
         child: Column(
           children: [
             /// Category info
-            simpleCardWidget(
+            customCardWithHeading(
+              "Category Information",
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    "Category Information",
-                    style: TextStyle(
-                      color: isDark ? Colors.white : Colors.black,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  MoboTextField(
+                    controller: nameController,
+                    label: "Name",
+                    isRequired: true,
+                    hintText: "Category Name",
+                    validator: MoboValidators.required('Name'),
                   ),
                   const SizedBox(height: 15),
 
-                  Text("Name"),
-                  SizedBox(height: 5),
-
-                  _textField(
-                    controller: nameController,
-                    label: "Category Name",
-                    required: true,
-                    isDark: isDark,
-                  ),
-
-                  SizedBox(height: 5),
-                  Text("Internal code"),
-                  SizedBox(height: 5),
-
-                  _textField(
+                  MoboTextField(
                     controller: codeController,
-                    label: "Eg: CTG,PDR...",
-                    isDark: isDark,
+                    label: "Internal code",
+                    hintText: "Eg: CTG,PDR...",
                   ),
+                  const SizedBox(height: 15),
 
                   const SizedBox(height: 10),
 
-                  Text("Parent Category"),
-                  SizedBox(height: 5),
-
                   provider.productCategoryLoading
-                      ? const CardLoading(height: 60)
-                      : DropdownButtonFormField2<dynamic>(
-                          isExpanded: true,
-                          hint: const Text("Select Parent Category"),
-                          items: provider.productCategory
+                      ? const _SelectFieldSkeleton()
+                      : MoboSingleSelectField<int>(
+                          label: 'Parent Category',
+                          hintText: 'Select Parent Category',
+                          panelTitle: 'Select Parent Category',
+                          searchable: provider.productCategory.length > 6,
+                          options: provider.productCategory
                               .map(
-                                (cat) => DropdownMenuItem<dynamic>(
-                                  value: cat,
-                                  child: Text(cat['display_name']),
+                                (cat) => MoboSelectOption<int>(
+                                  value: cat['id'] as int,
+                                  label: (cat['display_name'] ?? '').toString(),
                                 ),
                               )
                               .toList(),
-                          onChanged: (value) {
-                            categoryController.text = value['id'].toString();
+                          selected: int.tryParse(categoryController.text),
+                          onChanged: (id) {
+                            setState(() {
+                              categoryController.text = id?.toString() ?? '';
+                            });
                           },
-                          dropdownStyleData: _dropdownStyle(isDark),
-                          decoration: _dropdownDecoration(isDark),
                         ),
                 ],
               ),
@@ -216,121 +343,67 @@ class _AddCategoryScreenState extends State<AddCategoryScreen> {
             const SizedBox(height: 20),
 
             /// Pricing
-            simpleCardWidget(
+            customCardWithHeading(
+              "Pricing",
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("Pricing", style: MoboText.h3),
+                  MoboTextField(
+                    controller: costController,
+                    label: "Price",
+                    hintText: "Cost Price",
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                  ),
                   const SizedBox(height: 15),
 
-                  Text("Price"),
-                  SizedBox(height: 5),
-
-                  _textField(
-                    controller: costController,
-                    label: "Cost Price",
-                    keyboardType: TextInputType.number,
-                    isDark: isDark,
-                  ),
-
-                  Text("Sale Price"),
-                  SizedBox(height: 5),
-
-                  _textField(
+                  MoboTextField(
                     controller: saleController,
                     label: "Sale Price",
-                    keyboardType: TextInputType.number,
-                    isDark: isDark,
+                    hintText: "Sale Price",
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
                   ),
+                  const SizedBox(height: 15),
 
                   const SizedBox(height: 10),
 
                   Text("Purchase Tax"),
                   SizedBox(height: 5),
 
-                  if (selectedTax.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: selectedTax.map((tax) {
-                        return Chip(
-                          label: Text(tax.name ?? ''),
-                          deleteIcon: const Icon(Icons.close, size: 18),
-                          onDeleted: () {
+                  const SizedBox(height: 5),
+                  provider.gettingfulltaxloading
+                      ? const ShimmerBox(
+                          height: 50,
+                          borderRadius: BorderRadius.all(Radius.circular(12)),
+                        )
+                      : MoboMultiSelectField<int>(
+                          hintText: 'Select Tax',
+                          panelTitle: 'Select Tax',
+                          searchable:
+                              provider.totalTaxWithoutCompany.length > 6,
+                          options: provider.totalTaxWithoutCompany
+                              .map(
+                                (tax) => MoboSelectOption<int>(
+                                  value: tax.id,
+                                  label: tax.name ?? '',
+                                ),
+                              )
+                              .toList(),
+                          selected: selectedTax.map((t) => t.id).toList(),
+                          onChanged: (ids) {
                             setState(() {
-                              selectedTax.remove(tax);
-
-                              /// update text field
+                              selectedTax = provider.totalTaxWithoutCompany
+                                  .where((t) => ids.contains(t.id))
+                                  .toList();
                               taxController.text = selectedTax
                                   .map((e) => e.name ?? '')
                                   .where((n) => n.isNotEmpty)
                                   .join(', ');
                             });
                           },
-                        );
-                      }).toList(),
-                    ),
-                  ],
-                  const SizedBox(height: 5),
-                  provider.gettingfulltaxloading
-                      ? const CardLoading(height: 80)
-                      : DropdownButtonFormField2<TaxModel>(
-                          isExpanded: true,
-
-                          hint: const Text("Select Tax"),
-
-                          items: provider.totalTaxWithoutCompany.map((tax) {
-                            return DropdownMenuItem<TaxModel>(
-                              value: tax,
-                              enabled: false,
-                              child: StatefulBuilder(
-                                builder: (context, menuSetState) {
-                                  final isSelected = selectedTax.contains(tax);
-
-                                  return CheckboxListTile(
-                                    dense: true,
-                                    contentPadding: EdgeInsets.zero,
-                                    title: Text(tax.name ?? ''),
-                                    value: isSelected,
-
-                                    onChanged: (checked) {
-                                      setState(() {
-                                        if (checked == true) {
-                                          if (!selectedTax.contains(tax)) {
-                                            selectedTax.add(tax);
-                                          }
-                                        } else {
-                                          selectedTax.remove(tax);
-                                        }
-
-                                        /// show selected names
-                                        taxController.text = selectedTax
-                                            .map((e) => e.name ?? '')
-                                            .where((n) => n.isNotEmpty)
-                                            .join(', ');
-                                      });
-
-                                      menuSetState(() {});
-                                    },
-                                  );
-                                },
-                              ),
-                            );
-                          }).toList(),
-
-                          onChanged: (_) {},
-
-                          dropdownStyleData: DropdownStyleData(
-                            maxHeight: 300,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(12),
-                              color: isDark ? Colors.grey[900] : Colors.white,
-                            ),
-                          ),
-
-                          decoration: _dropdownDecoration(isDark),
                         ),
                 ],
               ),
@@ -368,35 +441,15 @@ class _AddCategoryScreenState extends State<AddCategoryScreen> {
                   ),
 
                   SizedBox(height: 10),
-                  Text("Guideline"),
-                  SizedBox(height: 5),
-
-                  TextFormField(
+                  MoboTextField(
                     controller: descriptionController,
+                    label: "Guideline",
                     maxLines: 4,
-                    decoration: InputDecoration(
-                      fillColor: MoboColor.white,
-                      filled: true,
-
-                      hintText: "eg: Hotels:only week days..",
-                      border: InputBorder.none,
-                    ),
+                    hintText: "eg: Hotels:only week days..",
                   ),
                 ],
               ),
             ),
-
-            const SizedBox(height: 10),
-
-            /// Submit Button
-            submitButton(
-              title: "Create Category",
-              color: isFormValid ? MoboColor.redColor : Colors.black,
-              onclick: isFormValid ? _submit : null,
-              active: isFormValid,
-            ),
-
-            const SizedBox(height: 10),
           ],
         ),
       ),
@@ -405,6 +458,7 @@ class _AddCategoryScreenState extends State<AddCategoryScreen> {
 
   /// Submit
   Future<void> _submit() async {
+    if (_submitting) return;
     if (!_formKey.currentState!.validate()) {
       CustomSnackbar.showWarning(context, "Please fill required fields");
       return;
@@ -428,17 +482,8 @@ class _AddCategoryScreenState extends State<AddCategoryScreen> {
       data['image_1920'] = base64Encode(selectedImage!);
     }
 
+    setState(() => _submitting = true);
     try {
-      loadingDialog(
-        context,
-        "Creating category",
-        "Please wait",
-        LoadingAnimationWidget.fourRotatingDots(
-          color: MoboColor.redColor,
-          size: 30,
-        ),
-      );
-
       final result = await context.read<CommonProvider>().submitCategory(
         data: data,
         name: nameController.text.trim(),
@@ -446,8 +491,6 @@ class _AddCategoryScreenState extends State<AddCategoryScreen> {
 
       if (result) {
         await context.read<CommonProvider>().getAllCategory(reset: true);
-        hideLoadingDialog(context);
-
         CustomSnackbar.showSuccess(context, "Category created successfully");
 
         Navigator.pushAndRemoveUntil(
@@ -456,56 +499,38 @@ class _AddCategoryScreenState extends State<AddCategoryScreen> {
           (_) => false,
         );
       } else {
-        hideLoadingDialog(context);
         CustomSnackbar.showError(context, "Failed to create category");
       }
     } catch (e) {
-      hideLoadingDialog(context);
-      CustomSnackbar.showError(context, "Failed to create category");
+      if (mounted) {
+        CustomSnackbar.showError(context, "Failed to create category");
+      }
+    } finally {
+      if (mounted) setState(() => _submitting = false);
     }
   }
 
   ///  Inputs
-  Widget _textField({
-    required TextEditingController controller,
-    required String label,
-    bool required = false,
-    bool isDark = false,
-    TextInputType keyboardType = TextInputType.text,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 15),
-      child: TextFormField(
-        controller: controller,
-        keyboardType: keyboardType,
+}
 
-        decoration: InputDecoration(
-          filled: true,
-          fillColor: isDark ? Colors.grey[800] : MoboColor.white,
-          hint: Text(label),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide.none,
+/// Skeleton for a labelled single-select field (label line + input box).
+class _SelectFieldSkeleton extends StatelessWidget {
+  const _SelectFieldSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return const AppShimmer(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ShimmerLine(width: 110, height: 13),
+          SizedBox(height: 6),
+          ShimmerBox(
+            height: 50,
+            borderRadius: BorderRadius.all(Radius.circular(12)),
           ),
-        ),
+        ],
       ),
     );
   }
-
-  DropdownStyleData _dropdownStyle(bool isDark) => DropdownStyleData(
-    maxHeight: 300,
-    decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(12),
-      color: isDark ? Colors.grey[900] : Colors.white,
-    ),
-  );
-
-  InputDecoration _dropdownDecoration(bool isDark) => InputDecoration(
-    filled: true,
-    fillColor: isDark ? Colors.grey[800] : MoboColor.white,
-    border: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(10),
-      borderSide: BorderSide.none,
-    ),
-  );
 }

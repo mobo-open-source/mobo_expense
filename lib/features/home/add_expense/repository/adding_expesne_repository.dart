@@ -1,6 +1,8 @@
 import 'package:intl/intl.dart';
 import '../../../../core/services/odoo_session_manager.dart';
+import '../../../../core/utils/odoo_compat.dart';
 import '../../../../model/expense_attachment_model.dart';
+import '../../../../services/expense_services.dart';
 import 'expense_repository.dart';
 
 class AddExpenseRepository implements ExpenseRepository {
@@ -45,18 +47,16 @@ class AddExpenseRepository implements ExpenseRepository {
         allowedCompanyIds: [companyId!],
       );
       if (attachment != null) {
+        final compat = await OdooCompat.current();
         await OdooSessionManager.callKwWithCompany({
           'model': 'ir.attachment',
           'method': 'create',
           'args': [
-            {
-              'name': attachment.name,
-              'datas': attachment.datas,
-              'mimetype': attachment.mimetype,
-              'res_model': 'hr.expense',
-              'type': 'binary',
-              'res_id': res,
-            },
+            ExpenseServices.attachmentValues(
+              compat,
+              attachment,
+              expenseId: res,
+            ),
           ],
           'kwargs': [],
         });

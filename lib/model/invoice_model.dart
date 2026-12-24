@@ -31,6 +31,9 @@ class Invoice {
   final List<int> lineIds;
   final List<int> invoiceLineIds;
 
+  /// Odoo many2one `[id, name]` of the invoice currency.
+  final List<dynamic> currencyId;
+
   Invoice({
     required this.id,
     this.partnerId,
@@ -52,6 +55,7 @@ class Invoice {
     this.journalName,
     required this.lineIds,
     required this.invoiceLineIds,
+    this.currencyId = const [],
   });
 
   /// ---------------- FACTORY ----------------
@@ -86,6 +90,9 @@ class Invoice {
       journalId: _m2oId(json['journal_id']),
       journalName: _m2oName(json['journal_id']),
 
+      currencyId: json['currency_id'] is List
+          ? json['currency_id'] as List
+          : const [],
       lineIds: _toIntList(json['line_ids']),
       invoiceLineIds: _toIntList(json['invoice_line_ids']),
     );

@@ -40,6 +40,18 @@ class BiometricService {
     }
   }
 
+  /// True when the device has any way to authenticate: biometrics, or a
+  /// PIN / pattern / password screen lock. False when the user has removed
+  /// the phone's screen lock entirely.
+  static Future<bool> canAuthenticate() async {
+    try {
+      await _ensureInitialized();
+      return await _localAuth!.isDeviceSupported();
+    } catch (e) {
+      return false;
+    }
+  }
+
   /// Get list of available biometric types on the device
   static Future<List<BiometricType>> getAvailableBiometrics() async {
     try {
@@ -75,8 +87,8 @@ class BiometricService {
         return false;
       }
 
-      final bool isAvailable = await isBiometricAvailable();
-      if (!isAvailable) {
+      // biometricOnly is false, so a PIN/pattern screen lock is enough.
+      if (!await canAuthenticate()) {
         return false;
       }
 

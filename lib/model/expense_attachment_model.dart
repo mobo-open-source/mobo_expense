@@ -1,3 +1,5 @@
+import '../core/utils/odoo_binary.dart';
+
 class ExpenseAttachmentModel {
   final int id;
   final String name;
@@ -21,7 +23,9 @@ class ExpenseAttachmentModel {
       id: json['id'],
       name: json['name'] ?? '',
       mimetype: json['mimetype'],
-      datas: json['datas'],
+      // `datas` up to Odoo 19; Odoo 20 removed it and serves `raw`, which reads
+      // back as a `{content, size}` dict rather than the base64 text.
+      datas: OdooBinary.base64Of(json['datas'] ?? json['raw']),
       fileSize: json['file_size'],
     );
   }

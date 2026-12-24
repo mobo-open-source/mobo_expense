@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:hugeicons/hugeicons.dart';
 import 'package:mobo_expenses/model/employee.dart';
 import '../constants/constants.dart';
+import 'employee_avatar.dart';
 
 Widget employeeCardWidget({
   required Employee employee,
@@ -9,21 +10,13 @@ Widget employeeCardWidget({
   Widget? trailingIcon,
   VoidCallback? trailingFunction,
 }) {
-  final imageBytes = employee.imageBytes;
-
   return Padding(
     padding: const EdgeInsets.symmetric(vertical: 8),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         /// Avatar
-        CircleAvatar(
-          radius: 22,
-          backgroundColor: Colors.grey.shade300,
-          backgroundImage: (imageBytes != null && imageBytes.isNotEmpty)
-              ? MemoryImage(imageBytes)
-              : AssetImage(profile) as ImageProvider,
-        ),
+        EmployeeAvatar(employee: employee, radius: 22),
 
         const SizedBox(width: 14),
 

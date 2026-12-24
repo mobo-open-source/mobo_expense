@@ -1,11 +1,11 @@
-import 'package:card_loading/card_loading.dart';
 import 'package:flutter/material.dart';
-import 'package:lottie/lottie.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/constants.dart';
 import '../../core/widgets/expense_card.dart';
-import '../../core/widgets/pagination/pagination_controller.dart';
+import 'expense/widget/expense_group_list.dart';
+import '../../shared/widgets/pagination/pagination_controls.dart';
 import '../../provider/expense_provider.dart';
+import '../../shared/widgets/empty_state.dart';
 
 class ApprovalScreen extends StatefulWidget {
   const ApprovalScreen({super.key});
@@ -31,27 +31,29 @@ class _ApprovalScreenState extends State<ApprovalScreen> {
       backgroundColor: isDark ? Colors.grey[900] : MoboColor.white,
       appBar: AppBar(
         backgroundColor: isDark ? Colors.grey[900] : MoboColor.white,
+        // This screen sits inside HomeScreen, which already draws the title
+        // bar. Its own app bar exists only to carry the heading and pagination
+        // below, so the toolbar is collapsed — at its default height it
+        // reserved an empty row and pushed the list a toolbar's worth down.
+        toolbarHeight: 0,
+        automaticallyImplyLeading: false,
+        elevation: 0,
+        scrolledUnderElevation: 0,
         bottom: PreferredSize(
-          preferredSize: Size.fromHeight(10),
+          // Tall enough for the heading row it holds; it was 10, so the row
+          // had to overflow its own slot to be seen.
+          preferredSize: const Size.fromHeight(44),
           child: Padding(
             padding: const EdgeInsets.only(right: 20),
             child: Column(
               children: [
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  // Just the pager now, kept at the right edge.
+                  mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.only(left: 20.0),
-                      child: Text(
-                        "Expense Approval",
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-
                     PaginationControls(
+                      totalRecords: expenseProvider.totalRecordsApproval,
+                      pageSize: expenseProvider.pageSizeApproval,
                       canGoToPreviousPage:
                           expenseProvider.canGoPreviousApproval,
                       canGoToNextPage: expenseProvider.canGoNextApproval,
@@ -83,74 +85,80 @@ class _ApprovalScreenState extends State<ApprovalScreen> {
             reset: true,
           );
         },
-        child: SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          child: Padding(
-            padding: MoboPadding.pagePadding,
-            child: Column(
-              children: [
-                expenseProvider.isLoading
-                    ? ListView.builder(
-                        shrinkWrap: true,
-                        physics: NeverScrollableScrollPhysics(),
-                        itemCount: 5,
-                        itemBuilder: (context, index) {
-                          return CardLoading(
-                            height: 150,
-                            borderRadius: BorderRadius.all(Radius.circular(10)),
-                            margin: EdgeInsets.only(bottom: 10),
-                          );
-                        },
-                      )
-                    : expenseProvider.approvalExpense.isEmpty
-                    ? Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Column(
-                            children: [
-                              SizedBox(
-                                height:
-                                    MediaQuery.of(context).size.height * 0.10,
-                              ),
-                              SizedBox(
-                                height: 200,
-                                child: Lottie.asset(
-                                  'assets/lotties/empty ghost.json',
-                                ),
-                              ),
-                              Text("No Expense Founded", style: MoboText.h2),
-                              SizedBox(height: 20),
-                              Text(
-                                "No Expense found.There no expense  for approvals",
-                                style: MoboText.h4,
-                                textAlign: TextAlign.center,
-                              ),
-                              SizedBox(height: 20),
-                            ],
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            child: Padding(
+              padding: MoboPadding.pagePadding,
+              child: Column(
+                children: [
+                  expenseProvider.isLoading ||
+                          !expenseProvider.hasLoadedApprovals
+                      ? const ExpenseCardSkeletonList()
+                      : expenseProvider.approvalExpense.isEmpty
+                      ? SizedBox(
+                          // Fills the visible body so the illustration and text
+                          // sit in the middle of the screen, both ways.
+                          width: double.infinity,
+                          height:
+                              (constraints.maxHeight -
+                                      MoboPadding.pagePadding.vertical)
+                                  .clamp(0.0, double.infinity),
+                          child: Center(
+                            child: EmptyState(
+                              // EmptyState rather than a bare Lottie: it falls
+                              // back to an icon when the animation cannot be
+                              // decoded, instead of throwing mid-build and
+                              // leaving the page blank.
+                              lottieAsset: 'assets/lotties/empty ghost.json',
+                              icon: Icons.fact_check_outlined,
+                              title: expenseProvider.approvalLoadError != null
+                                  ? 'Could not load approvals'
+                                  : 'Nothing to approve',
+                              subtitle:
+                                  expenseProvider.approvalLoadError ??
+                                  'Expenses waiting for your approval will show '
+                                      'up here.',
+                              actionLabel:
+                                  expenseProvider.approvalLoadError != null
+                                  ? 'Retry'
+                                  : null,
+                              onAction:
+                                  expenseProvider.approvalLoadError != null
+                                  ? () => expenseProvider.loadExpensesApproval(
+                                      isApproved: true,
+                                      admin: true,
+                                      reset: true,
+                                    )
+                                  : null,
+                            ),
                           ),
-                        ],
-                      )
-                    : ListView.builder(
-                        shrinkWrap: true,
-                        physics: NeverScrollableScrollPhysics(),
-                        itemCount: expenseProvider.approvalExpense.length,
-                        itemBuilder: (context, index) {
-                          final singleItems =
-                              expenseProvider.approvalExpense[index];
+                        )
+                      : ListView.builder(
+                          shrinkWrap: true,
+                          physics: NeverScrollableScrollPhysics(),
+                          itemCount: expenseProvider.approvalExpense.length,
+                          itemBuilder: (context, index) {
+                            final singleItems =
+                                expenseProvider.approvalExpense[index];
 
-                          return expenseCardWidget(
-                            context,
-                            expense: singleItems,
-                            name: singleItems.employeeId[1],
-                            description: singleItems.name,
-                            date: singleItems.date,
-                            paidBy: singleItems.paymentMode,
-                            amount: singleItems.totalAmount.toString(),
-                            status: singleItems.state,
-                          );
-                        },
-                      ),
-              ],
+                            return expenseCardWidget(
+                              context,
+                              expense: singleItems,
+                              // Odoo 20 no longer requires an employee on an expense.
+                              name: singleItems.employeeId.length > 1
+                                  ? singleItems.employeeId[1].toString()
+                                  : '',
+                              description: singleItems.name,
+                              date: singleItems.date,
+                              paidBy: singleItems.paymentMode,
+                              amount: singleItems.totalAmount.toString(),
+                              status: singleItems.state,
+                            );
+                          },
+                        ),
+                ],
+              ),
             ),
           ),
         ),

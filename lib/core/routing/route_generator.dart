@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import '../../app_entry.dart';
 import '../../features/login/pages/server_setup_screen.dart';
 import '../../features/login/pages/credentials_screen.dart';
-import '../../features/login/pages/add_account_screen.dart';
+
 import '../../features/login/pages/app_lock_screen.dart';
 import '../../features/login/pages/reset_password_screen.dart';
 
@@ -53,12 +53,6 @@ class RouteGenerator {
         /// Fallback if arguments are missing
         return MaterialPageRoute(
           builder: (_) => const CredentialsScreen(url: '', database: ''),
-          settings: settings,
-        );
-
-      case AppRoutes.addAccount:
-        return MaterialPageRoute(
-          builder: (_) => const AddAccountScreen(),
           settings: settings,
         );
 

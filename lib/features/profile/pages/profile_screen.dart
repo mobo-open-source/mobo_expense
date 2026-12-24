@@ -3,10 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:hugeicons/hugeicons.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:mobo_expenses/features/profile/pages/profile_detail_screen.dart';
-import 'package:shimmer/shimmer.dart';
+import '../../../shared/widgets/loaders/app_shimmer.dart';
 import 'package:provider/provider.dart';
 import '../../../shared/widgets/snackbars/custom_snackbar.dart';
 import '../../../core/providers/logout_view_model.dart';
+import '../../../core/services/sign_out_scope.dart';
+import '../../../core/theme/app_theme.dart';
 import '../providers/profile_provider.dart';
 import '../../settings/pages/settings_screen.dart';
 import '../../../shared/widgets/action_tile.dart';
@@ -175,18 +177,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
         builder: (context, provider, child) {
           /// Do not show shimmer when offline
           if (provider.isLoading && provider.hasInternet) {
-            return _buildLoadingShimmer(isDark);
+            return _buildLoadingShimmer();
+          }
+
+          // Signing out clears the profile and the fetch that follows fails,
+          // which would flash "Server Unreachable" and Retry behind the
+          // logout dialog. The screen is about to be replaced, so hold the
+          // loading state until it is.
+          if (SignOutScope.isSigningOut) {
+            return _buildLoadingShimmer();
           }
 
           if (provider.userData == null) {
             return ConnectionStatusWidget(
               serverUnreachable: true,
-              onRetry: () => provider.fetchUserProfile(forceRefresh: true),
+              onRetry: () => provider.fetchUserProfile(),
             );
           }
 
           return RefreshIndicator(
-            onRefresh: () => provider.fetchUserProfile(forceRefresh: true),
+            onRefresh: () => provider.fetchUserProfile(),
             child: SingleChildScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
               child: Column(
@@ -231,215 +241,168 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Widget _buildQuickActionsSection(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardColor = isDark ? Colors.grey[900] : Colors.white;
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 20),
+      // Clipped, with a transparent Material below, so the rows' ripples show
+      // over the card's fill and stay inside its corners.
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: cardColor,
+        // grey[850] over the page's grey[900] in dark mode, so the list has an
+        // edge instead of reading as bare rows on the background.
+        color: isDark ? Colors.grey[850] : Colors.white,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: isDark
-              ? Colors.white.withOpacity(0.08)
-              : Colors.black.withOpacity(0.06),
+          color: isDark ? Colors.grey[850]! : Colors.grey[200]!,
+          width: 0.5,
         ),
-        boxShadow: [
-          if (!isDark)
-            BoxShadow(
-              blurRadius: 16,
-              spreadRadius: 2,
-              offset: const Offset(0, 6),
-              color: Colors.black.withOpacity(0.06),
-            ),
-        ],
+        boxShadow: const [AppShadows.cardShadow],
       ),
-      child: Column(
-        children: [
-          ActionTile(
-            title: 'Settings',
-            subtitle: 'App preferences and sync options',
-            icon: HugeIcons.strokeRoundedSettings01,
-            onTap: () async {
-              try {
-                await Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => const SettingsScreen(),
-                  ),
-                );
-              } catch (_) {}
-            },
-          ),
-          Divider(
-            height: 1,
-            color: isDark ? Colors.grey[800] : Colors.grey[200],
-          ),
-          const SwitchAccountWidget(),
-          Divider(
-            height: 1,
-            color: isDark ? Colors.grey[800] : Colors.grey[200],
-          ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          children: [
+            ActionTile(
+              title: 'Settings',
+              subtitle: 'App preferences and sync options',
+              icon: HugeIcons.strokeRoundedSettings01,
+              onTap: () async {
+                try {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const SettingsScreen(),
+                    ),
+                  );
+                } catch (_) {}
+              },
+            ),
+            Divider(
+              height: 1,
+              color: isDark ? Colors.grey[800] : Colors.grey[200],
+            ),
+            const SwitchAccountWidget(),
+            Divider(
+              height: 1,
+              color: isDark ? Colors.grey[800] : Colors.grey[200],
+            ),
 
-          /// Scope a local provider to guarantee availability even after hot-reload
-          Builder(
-            builder: (outerCtx) => ChangeNotifierProvider<LogoutViewModel>(
-              create: (_) => LogoutViewModel(),
-              child: Builder(
-                builder: (ctx) => ActionTile(
-                  title: 'Logout',
-                  subtitle: 'Sign out from this device',
-                  icon: HugeIcons.strokeRoundedLogout02,
-                  destructive: true,
-                  trailing: const SizedBox.shrink(),
-                  onTap: () => ctx.read<LogoutViewModel>().confirmLogout(ctx),
+            /// Scope a local provider to guarantee availability even after hot-reload
+            Builder(
+              builder: (outerCtx) => ChangeNotifierProvider<LogoutViewModel>(
+                create: (_) => LogoutViewModel(),
+                child: Builder(
+                  builder: (ctx) => ActionTile(
+                    title: 'Logout',
+                    subtitle: 'Sign out from this device',
+                    icon: HugeIcons.strokeRoundedLogout01,
+                    // Red on the icon and title, so the one row that ends the
+                    // session stands out from the rest (a lighter red in dark
+                    // mode, where it has to read on the dark card).
+                    accentColor: isDark
+                        ? const Color(0xFFEF5350)
+                        : const Color(0xFFE53935),
+                    trailing: const SizedBox.shrink(),
+                    onTap: () => ctx.read<LogoutViewModel>().confirmLogout(ctx),
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildLoadingShimmer(bool isDark) {
-    final shimmerBase = isDark ? Colors.grey[800]! : Colors.grey[300]!;
-    final shimmerHighlight = isDark ? Colors.grey[700]! : Colors.grey[100]!;
-    final placeholderColor = isDark ? Colors.grey[900]! : Colors.white;
-    final cardColor = isDark ? Colors.grey[900] : Colors.white;
+  /// Skeleton mirroring the loaded screen: header card (90px avatar block,
+  /// name/email/job lines) followed by the Settings / Switch account / Logout
+  /// action card.
+  Widget _buildLoadingShimmer() {
+    Widget actionTile() => const Padding(
+      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      child: Row(
+        children: [
+          ShimmerBox(
+            height: 40,
+            width: 40,
+            borderRadius: BorderRadius.all(Radius.circular(10)),
+          ),
+          SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ShimmerLine(width: 110, height: 15),
+                SizedBox(height: 7),
+                ShimmerLine(width: 200, height: 12),
+              ],
+            ),
+          ),
+          SizedBox(width: 12),
+          ShimmerBox(
+            height: 18,
+            width: 18,
+            borderRadius: BorderRadius.all(Radius.circular(5)),
+          ),
+        ],
+      ),
+    );
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(20),
-      child: Shimmer.fromColors(
-        baseColor: shimmerBase,
-        highlightColor: shimmerHighlight,
+    final colors = AppShimmerColors.of(context);
+    final divider = Divider(height: 1, color: colors.border);
+
+    return AppShimmer(
+      child: SingleChildScrollView(
+        physics: const NeverScrollableScrollPhysics(),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            /// Header card shimmer
-            Container(
-              width: double.infinity,
+            const SizedBox(height: 12),
+
+            /// Header card (margin 20, padding 12, radius 12)
+            ShimmerCard(
+              margin: const EdgeInsets.all(20),
               padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: cardColor,
-                borderRadius: BorderRadius.circular(12),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.05),
-                    blurRadius: 16,
-                    spreadRadius: 2,
-                    offset: const Offset(0, 6),
-                  ),
-                ],
-              ),
+              borderRadius: BorderRadius.circular(12),
               child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Container(
+                children: const [
+                  SizedBox(
                     width: 90,
                     height: 90,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: placeholderColor,
-                      border: Border.all(
-                        color: isDark ? Colors.grey[800]! : Colors.grey[200]!,
-                        width: 2,
-                      ),
-                    ),
+                    child: Center(child: ShimmerCircle(size: 72)),
                   ),
-                  const SizedBox(width: 18),
+                  SizedBox(width: 18),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Container(
-                          height: 18,
-                          width: 180,
-                          margin: const EdgeInsets.only(bottom: 8),
-                          decoration: BoxDecoration(
-                            color: placeholderColor,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                        ),
-                        Container(
-                          height: 14,
-                          width: 160,
-                          margin: const EdgeInsets.only(bottom: 6),
-                          decoration: BoxDecoration(
-                            color: placeholderColor,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                        ),
-                        Container(
-                          height: 12,
-                          width: 120,
-                          decoration: BoxDecoration(
-                            color: placeholderColor,
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                        ),
+                        ShimmerLine(width: 160, height: 18),
+                        SizedBox(height: 8),
+                        ShimmerLine(width: 190, height: 13),
+                        SizedBox(height: 8),
+                        ShimmerLine(width: 110, height: 12),
                       ],
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 12),
 
-            /// Quick actions shimmer
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: cardColor,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: isDark
-                      ? Colors.white.withOpacity(0.08)
-                      : Colors.black.withOpacity(0.06),
-                ),
-              ),
+            /// Quick actions (margin h20, radius 12, three tiles + dividers)
+            ShimmerCard(
+              margin: const EdgeInsets.symmetric(horizontal: 20),
+              padding: EdgeInsets.zero,
+              borderRadius: BorderRadius.circular(12),
               child: Column(
-                children: List.generate(2, (index) {
-                  return Padding(
-                    padding: EdgeInsets.only(bottom: index == 1 ? 0 : 16),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            color: placeholderColor,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Container(
-                                height: 14,
-                                width: 120,
-                                margin: const EdgeInsets.only(bottom: 6),
-                                decoration: BoxDecoration(
-                                  color: placeholderColor,
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                              ),
-                              Container(
-                                height: 12,
-                                width: 180,
-                                decoration: BoxDecoration(
-                                  color: placeholderColor,
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                }),
+                children: [
+                  actionTile(),
+                  divider,
+                  actionTile(),
+                  divider,
+                  actionTile(),
+                ],
               ),
             ),
           ],

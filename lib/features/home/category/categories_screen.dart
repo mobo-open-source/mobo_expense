@@ -1,12 +1,13 @@
-import 'package:card_loading/card_loading.dart';
+import 'package:mobo_expenses/shared/widgets/loaders/app_shimmer.dart';
 import 'package:flutter/material.dart';
 import 'package:mobo_expenses/features/home/category/widget/category_card.dart';
 import 'package:mobo_expenses/provider/common_provider.dart';
 import 'package:provider/provider.dart';
 import '../../../core/constants/constants.dart';
-import '../../../core/widgets/pagination/pagination_controller.dart';
+import '../../../shared/widgets/pagination/pagination_controls.dart';
 import '../widget/floating_category.dart';
 import 'category_details.dart';
+import '../../../core/utils/responsive.dart';
 
 class CategoriesScreen extends StatefulWidget {
   const CategoriesScreen({super.key});
@@ -50,18 +51,14 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
         child: Column(
           children: [
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              // Just the pager now, kept at the right edge.
+              mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 Padding(
-                  padding: const EdgeInsets.only(left: 20.0),
-                  child: Text(
-                    "Expense Category",
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(left: 20, right: 20, top: 25),
+                  padding: const EdgeInsets.only(left: 20, right: 20, top: 7),
                   child: PaginationControls(
+                    totalRecords: provider.totalRecords,
+                    pageSize: provider.pageSize,
                     canGoToPreviousPage: provider.canGoPrevious,
                     canGoToNextPage: provider.canGoNext,
                     onPreviousPage: provider.previousPage,
@@ -76,7 +73,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
 
             Expanded(
               child: Padding(
-                padding: EdgeInsets.only(left: 20, right: 20, top: 6),
+                padding: const EdgeInsets.only(left: 20, right: 20, top: 20),
                 child: _buildBody(provider),
               ),
             ),
@@ -88,7 +85,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
 
   /// Decide UI
   Widget _buildBody(CommonProvider provider) {
-    if (provider.isLoading) {
+    if (provider.isLoading || !provider.hasLoadedCategories) {
       return _buildLoadingGrid();
     }
 
@@ -106,15 +103,27 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
     return GridView.builder(
       physics: const AlwaysScrollableScrollPhysics(),
       itemCount: 6,
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        crossAxisSpacing: 12,
-        mainAxisSpacing: 12,
-        childAspectRatio: 1,
-      ),
-      itemBuilder: (_, __) => CardLoading(
-        height: double.infinity,
-        borderRadius: BorderRadius.circular(12),
+      gridDelegate: categoryGridDelegate(context),
+      itemBuilder: (_, __) => ShimmerCard(
+        padding: MoboPadding.pagePadding,
+        borderRadius: BorderRadius.circular(MoboRadius.card),
+        child: const Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            // Image / letter box
+            ShimmerBox(
+              height: 56,
+              width: 56,
+              borderRadius: BorderRadius.all(Radius.circular(10)),
+            ),
+            SizedBox(height: 10),
+            // Name
+            ShimmerLine(width: 90, height: 14),
+            SizedBox(height: 4),
+            // Code
+            ShimmerLine(width: 50, height: 12),
+          ],
+        ),
       ),
     );
   }
@@ -124,12 +133,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
     return GridView.builder(
       physics: const AlwaysScrollableScrollPhysics(),
       itemCount: provider.categoryList.length,
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        crossAxisSpacing: 12,
-        mainAxisSpacing: 12,
-        childAspectRatio: 1,
-      ),
+      gridDelegate: categoryGridDelegate(context),
       itemBuilder: (context, index) {
         if (index >= provider.categoryList.length) {
           return const SizedBox.shrink();
@@ -152,6 +156,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
             name: category.name,
             defaultCode: category.defaultCode ?? '',
             bytes: category.imageBytes,
+            svg: category.imageSvg,
           ),
         );
       },

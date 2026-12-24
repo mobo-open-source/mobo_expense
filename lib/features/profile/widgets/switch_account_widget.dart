@@ -2,27 +2,44 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:hugeicons/hugeicons.dart';
-import 'package:mobo_expenses/core/constants/constants.dart';
-import 'package:odoo_rpc/odoo_rpc.dart';
 import 'package:provider/provider.dart';
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:loading_animation_widget/loading_animation_widget.dart';
 import '../../../../provider/common_provider.dart';
 import '../../../../provider/expense_provider.dart';
-import '../../../app_entry.dart';
+import '../../home/loading.dart';
+import '../../../core/models/appsession.dart';
 import '../../../core/services/session_service.dart';
 import '../../../core/services/odoo_session_manager.dart';
 import '../../../core/services/biometric_context_service.dart';
+import '../../../core/services/expense_access_service.dart';
+import '../../../core/utils/database_expiry.dart';
+import '../../../shared/widgets/dialogs/access_denied_dialog.dart';
+import '../../../shared/widgets/dialogs/common_dialog.dart';
+import '../../../shared/widgets/dialogs/module_missing_dialog.dart';
 import '../../../shared/widgets/snackbars/custom_snackbar.dart';
-import '../../company/providers/company_provider.dart';
+import '../../login/utils/auth_failure.dart';
 import '../../login/pages/credentials_screen.dart';
 import '../../../core/routing/page_transition.dart';
 import '../../login/pages/otp_page.dart';
 import '../../login/pages/server_setup_screen.dart';
 import '../providers/profile_provider.dart';
 
-class SwitchAccountWidget extends StatelessWidget {
+class SwitchAccountWidget extends StatefulWidget {
   const SwitchAccountWidget({super.key});
+
+  @override
+  State<SwitchAccountWidget> createState() => _SwitchAccountWidgetState();
+}
+
+class _SwitchAccountWidgetState extends State<SwitchAccountWidget> {
+  /// Identity of the account currently being switched to, or null when idle.
+  /// Shown as dots in that tile's trailing slot; blocks further taps.
+  String? _switchingKey;
+
+  String _accountKey(Map<String, dynamic> account) =>
+      '${account['serverUrl']}|${account['database']}|${account['userId']}|'
+      '${account['username'] ?? account['userName']}';
 
   @override
   Widget build(BuildContext context) {
@@ -34,16 +51,19 @@ class SwitchAccountWidget extends StatelessWidget {
       builder: (context, sessionService, child) {
         final currentSession = sessionService.currentSession;
 
-        final otherAccounts = sessionService.storedAccounts.where((account) {
-          if (currentSession == null) return false;
-          if (account['userId'] == currentSession.userId) return false;
-
-          return !_isCurrentAccount(account, sessionService);
-        }).toList();
+        final otherAccounts = currentSession == null
+            ? const <Map<String, dynamic>>[]
+            : sessionService.storedAccounts
+                  .where((account) => !sessionService.isCurrentAccount(account))
+                  .toList();
 
         final accountCount = otherAccounts.length;
 
         return ExpansionTile(
+          // No ExpansionTile border: it draws its own dark line above and
+          // below when open, on top of the Dividers the card already has.
+          shape: const Border(),
+          collapsedShape: const Border(),
           leading: HugeIcon(
             icon: HugeIcons.strokeRoundedUserSwitch,
             color: iconColor,
@@ -79,18 +99,6 @@ class SwitchAccountWidget extends StatelessWidget {
     );
   }
 
-  bool _isCurrentAccount(
-    Map<String, dynamic> account,
-    SessionService sessionService,
-  ) {
-    final currentSession = sessionService.currentSession;
-    if (currentSession == null) return false;
-
-    return account['userId']?.toString() == currentSession.userId.toString() &&
-        account['serverUrl'] == currentSession.serverUrl &&
-        account['database'] == currentSession.database;
-  }
-
   Widget _buildEmptyState(BuildContext context, SessionService sessionService) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
@@ -101,6 +109,7 @@ class SwitchAccountWidget extends StatelessWidget {
           Container(
             width: 60,
             height: 60,
+            alignment: Alignment.center,
             decoration: BoxDecoration(
               color: Theme.of(context).primaryColor.withOpacity(0.1),
               shape: BoxShape.circle,
@@ -141,6 +150,8 @@ class SwitchAccountWidget extends StatelessWidget {
     required bool isCurrent,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isBusy = _switchingKey != null;
+    final isSwitchingThis = _switchingKey == _accountKey(account);
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -230,26 +241,63 @@ class SwitchAccountWidget extends StatelessWidget {
               ),
           ],
         ),
+        // Tapping the tile switches; the overflow menu is where an account is
+        // removed, so the two actions can't be hit by mistake for each other.
         trailing: isCurrent
             ? null
-            : InkWell(
-                onTap: isCurrent
-                    ? null
-                    : () async {
-                        await _switchAccount(context, account, sessionService);
-                      },
-                child: Container(
-                  padding: EdgeInsets.all(10),
-                  child: Text(
-                    "Switch",
-                    style: TextStyle(
-                      color: primaryColor,
-                      fontWeight: FontWeight.w500,
-                      fontSize: 13,
+            : isSwitchingThis
+            ? Padding(
+                padding: const EdgeInsets.all(12),
+                child: LoadingAnimationWidget.staggeredDotsWave(
+                  color: Theme.of(context).primaryColor,
+                  size: 22,
+                ),
+              )
+            : PopupMenuButton<String>(
+                enabled: !isBusy,
+                icon: Icon(
+                  Icons.more_vert,
+                  color: isDark ? Colors.grey[400] : Colors.grey[600],
+                  size: 18,
+                ),
+                color: isDark ? Colors.grey[900] : Colors.white,
+                elevation: 8,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                onSelected: (value) async {
+                  if (value == 'remove') {
+                    await _removeAccount(context, account, sessionService);
+                  }
+                },
+                itemBuilder: (context) => [
+                  PopupMenuItem<String>(
+                    value: 'remove',
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.delete_outline,
+                          size: 18,
+                          color: Colors.red[600],
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Remove',
+                          style: TextStyle(
+                            color: Colors.red[600],
+                            fontSize: 14,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ),
+                ],
               ),
+        onTap: isCurrent || isBusy
+            ? null
+            : () async {
+                await _switchAccount(context, account, sessionService);
+              },
       ),
     );
   }
@@ -260,9 +308,24 @@ class SwitchAccountWidget extends StatelessWidget {
       width: double.infinity,
       child: ElevatedButton.icon(
         onPressed: () {
+          // Prefilled from the account in use: adding a second account on the
+          // same server is the common case, and retyping the URL and database
+          // for it is pure friction.
+          final current = Provider.of<SessionService>(
+            context,
+            listen: false,
+          ).currentSession;
+
           Navigator.push(
             context,
-            dynamicRoute(context, ServerSetupScreen(isAddingAccount: true)),
+            dynamicRoute(
+              context,
+              ServerSetupScreen(
+                isAddingAccount: true,
+                initialUrl: current?.serverUrl,
+                initialDatabase: current?.database,
+              ),
+            ),
           );
         },
         icon: const HugeIcon(icon: HugeIcons.strokeRoundedUserAdd01, size: 18),
@@ -284,8 +347,6 @@ class SwitchAccountWidget extends StatelessWidget {
     Map<String, dynamic> account,
     SessionService sessionService,
   ) async {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
     /// Check if account needs re-authentication
     final needsReauth = account['needsReauth']?.toString() == 'true';
     final hasEmptyPassword = account['password']?.toString().isEmpty == true;
@@ -305,41 +366,34 @@ class SwitchAccountWidget extends StatelessWidget {
       return;
     }
 
-    /// Show loading dialog
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => Dialog(
-        backgroundColor: isDark ? Colors.grey[900] : Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CircularProgressIndicator(color: Theme.of(context).primaryColor),
-              const SizedBox(height: 16),
-              Text(
-                'Switching Account...',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: isDark ? Colors.white : Colors.black87,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+    // The loading state lives in the tapped tile; every path out of the switch
+    // below clears it, and `finally` guarantees it.
+    if (_switchingKey != null) return;
+    final switchKey = _accountKey(account);
+    setState(() => _switchingKey = switchKey);
+    void dismissLoading() {
+      if (mounted && _switchingKey == switchKey) {
+        setState(() => _switchingKey = null);
+      }
+    }
 
     try {
-      await _performDirectAccountSwitch(context, account, sessionService);
+      await _performDirectAccountSwitch(
+        context,
+        account,
+        sessionService,
+        dismissLoading,
+      );
     } catch (e) {
       if (context.mounted) {
-        Navigator.pop(context);
+        dismissLoading();
 
-        /// Close loading dialog
+        // No dialog and no navigation: the account was fine, so the user stays
+        // exactly where they were, on the account they were already using.
+        if (e is DatabaseExpiredException) {
+          CustomSnackbar.showError(context, DatabaseExpiredException.message);
+          return;
+        }
 
         /// Handle re-authentication case
         if (e.toString().toLowerCase().contains('authentication') ||
@@ -364,6 +418,8 @@ class SwitchAccountWidget extends StatelessWidget {
           );
         }
       }
+    } finally {
+      dismissLoading();
     }
   }
 
@@ -372,63 +428,49 @@ class SwitchAccountWidget extends StatelessWidget {
     Map<String, dynamic> account,
     SessionService sessionService,
   ) async {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final label = _accountLabel(account);
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: isDark ? Colors.grey[900] : Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(
-          'Remove Account',
-          style: TextStyle(
-            fontWeight: FontWeight.w600,
-            color: isDark ? Colors.white : Colors.black87,
-          ),
-        ),
-        content: Text(
-          'Are you sure you want to remove ${account['userName']} from your saved accounts?',
-          style: TextStyle(color: isDark ? Colors.grey[300] : Colors.grey[700]),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(
-              'Cancel',
-              style: TextStyle(
-                color: isDark ? Colors.grey[400] : Colors.grey[600],
-              ),
-            ),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.red[600],
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Remove'),
-          ),
-        ],
-      ),
+    // Routed through the shared confirm dialog so this looks like every other
+    // confirmation in the app, rather than a hand-rolled pair of buttons. The
+    // database is named because the same person is often saved on several.
+    final confirmed = await CommonDialog.confirm(
+      context,
+      title: 'Remove Account',
+      message:
+          'Remove $label${_databaseSuffix(account)} from your saved accounts? '
+          'You will need to sign in again to add it back.',
+      confirmText: 'Remove',
+      cancelText: 'Cancel',
     );
 
-    if (confirmed == true) {
-      final accountIndex = sessionService.storedAccounts.indexWhere(
-        (stored) => stored['userId'] == account['userId'],
-      );
+    if (confirmed != true) return;
 
-      if (accountIndex != -1) {
-        await sessionService.removeStoredAccount(accountIndex);
-        if (context.mounted) {
-          CustomSnackbar.show(
-            context: context,
-            title: 'Success',
-            message: 'Account ${account['userName']} removed',
-            type: SnackbarType.success,
-          );
-        }
-      }
+    // Removed by identity, not by position: the list may have shifted while
+    // the dialog was open, and a user id alone is shared by every database.
+    final removed = await sessionService.removeAccount(account);
+
+    if (!context.mounted) return;
+    CustomSnackbar.show(
+      context: context,
+      title: removed ? 'Success' : 'Error',
+      message: removed
+          ? '$label removed'
+          : 'Could not remove $label. Please try again.',
+      type: removed ? SnackbarType.success : SnackbarType.error,
+    );
+  }
+
+  String _accountLabel(Map<String, dynamic> account) {
+    for (final key in ['userName', 'username', 'email']) {
+      final value = account[key]?.toString().trim() ?? '';
+      if (value.isNotEmpty) return value;
     }
+    return 'this account';
+  }
+
+  String _databaseSuffix(Map<String, dynamic> account) {
+    final database = account['database']?.toString().trim() ?? '';
+    return database.isEmpty ? '' : ' ($database)';
   }
 
   Widget _buildUserAvatar(
@@ -501,6 +543,7 @@ class SwitchAccountWidget extends StatelessWidget {
       fadeInDuration: const Duration(milliseconds: 200),
       placeholder: (context, url) {
         return Container(
+          alignment: Alignment.center,
           color: isDark ? Colors.grey[700] : Colors.grey[100],
           child: HugeIcon(
             icon: HugeIcons.strokeRoundedUser,
@@ -539,6 +582,7 @@ class SwitchAccountWidget extends StatelessWidget {
     }
 
     return Container(
+      alignment: Alignment.center,
       color: isDark ? Colors.grey[700] : Colors.grey[100],
       child: HugeIcon(
         icon: HugeIcons.strokeRoundedUser,
@@ -558,13 +602,21 @@ class SwitchAccountWidget extends StatelessWidget {
     return 'U';
   }
 
+  /// [dismissLoading] takes down the caller's "Switching Account…" dialog.
+  /// It is called on every way out — success, refusal, second factor and
+  /// failure — because the dialog is modal and barrier-dismissible is off, so
+  /// anything this method forgets leaves the user stuck on a spinner.
   Future<void> _performDirectAccountSwitch(
     BuildContext context,
     Map<String, dynamic> account,
     SessionService sessionService,
+    VoidCallback dismissLoading,
   ) async {
     final biometricContext = BiometricContextService();
     biometricContext.startAccountOperation('account_switch');
+
+    /// Rollback target: the account the user is switching away from.
+    final previousSession = sessionService.currentSession;
 
     try {
       final username =
@@ -577,7 +629,38 @@ class SwitchAccountWidget extends StatelessWidget {
         throw Exception('No password found for account');
       }
 
-      final newSession = await OdooSessionManager.authenticate(
+      // Reinstating the saved session cookie is tried first: it costs one
+      // cheap probe instead of a full login, and it is the only way an account
+      // protected by a second factor can be switched to without sending the
+      // user back through the TOTP screen every time.
+      AppSessionData? newSession;
+      final restored = sessionService.buildSessionFromStoredAccount(
+        account,
+        password,
+      );
+
+      if (restored != null) {
+        await sessionService.updateSessionDirectly(restored);
+        if (await sessionService.isRestoredSessionLive(restored.userId)) {
+          // A live saved session never goes through `authenticate`, which is
+          // where a fresh sign-in is checked, so its database's expiry has to
+          // be read here — on the client of the session just reinstated. The
+          // check comes before anything else is allowed to treat it as the
+          // new account.
+          final client = await OdooSessionManager.getClientEnsured();
+          if (await DatabaseExpiry.isExpired(client)) {
+            await _restoreSession(previousSession, sessionService);
+            throw const DatabaseExpiredException();
+          }
+          newSession = restored;
+        } else {
+          // The cookie is dead, so put the previous account back before the
+          // password login below replaces the active session.
+          await _restoreSession(previousSession, sessionService);
+        }
+      }
+
+      newSession ??= await OdooSessionManager.authenticate(
         serverUrl: account['serverUrl'],
         database: account['database'],
         username: username ?? '',
@@ -586,14 +669,29 @@ class SwitchAccountWidget extends StatelessWidget {
 
       if (newSession == null) throw Exception('Authentication failed');
 
-      final client = await OdooSessionManager.getClientEnsured();
+      // The new session is already active inside OdooSessionManager, so a
+      // refusal has to restore the account the user was on before showing why.
+      final accessService = ExpenseAccessService();
 
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        context.read<CompanyProvider>().initialize();
-        context.read<ProfileProvider>().fetchUserProfile();
-      });
+      if (!await accessService.isExpenseModuleInstalled()) {
+        await _restoreSession(previousSession, sessionService);
+        biometricContext.endAccountOperation('account_switch');
+        if (!context.mounted) return;
+        dismissLoading();
+        await showModuleMissingDialog(context, actionLabel: 'OK');
+        return;
+      }
 
-      final userCompanies = await OdooSessionManager.getAllowedCompaniesList();
+      final denial = await accessService.checkUserAccess();
+      if (denial != null) {
+        await _restoreSession(previousSession, sessionService);
+        biometricContext.endAccountOperation('account_switch');
+        if (!context.mounted) return;
+        dismissLoading();
+        await showAccessDeniedDialog(context, denial: denial);
+        return;
+      }
+
       final selectedCompany = newSession.companyId;
 
       final fixedSession = newSession.copyWith(
@@ -606,57 +704,103 @@ class SwitchAccountWidget extends StatelessWidget {
       await OdooSessionManager.updateSession(fixedSession);
       sessionService.updateSession(fixedSession);
 
-      Provider.of<CommonProvider>(context, listen: false).reset();
-      Provider.of<ExpenseProvider>(context, listen: false).reset();
-
       if (!context.mounted) return;
 
-      Navigator.pop(context);
+      // Emptied only once the new session is the saved one, so nothing can
+      // refetch against a half-switched account. These providers are
+      // registered in main.dart and outlive the switch, so whatever they hold
+      // belongs to the account being left.
+      Provider.of<CommonProvider>(context, listen: false).reset();
+      Provider.of<ExpenseProvider>(context, listen: false).reset();
+      // ProfileProvider caches field names it resolved against the previous
+      // server. Odoo fails the *entire* read for one unrecognized field, so a
+      // stale `mobile` carried onto a 19 database costs phone, street, city
+      // and zip as well. The refetch is left to Loading below, which awaits
+      // it before it shows the dashboard.
+      context.read<ProfileProvider>().resetState();
 
+      dismissLoading();
+
+      // Straight to the startup loader, not back through AppEntry. AppEntry
+      // resolves cold-start state — session validity, a session-info probe,
+      // the module check, the access check — all of which this method just
+      // did against this very account. Repeating them costs a second round of
+      // RPCs, and it can land somewhere other than the dashboard: the lock
+      // screen once the biometric grace period has run out mid-probe, or the
+      // server setup screen if one of them merely times out. Loading refetches
+      // the role, the companies and the profile and then replaces the whole
+      // stack with the home screen, which is what a switch should look like.
       Navigator.pushAndRemoveUntil(
         context,
-        MaterialPageRoute(builder: (_) => const AppEntry()),
+        MaterialPageRoute(builder: (_) => const Loading()),
         (_) => false,
       );
 
       biometricContext.endAccountOperation('account_switch');
     } catch (e) {
       biometricContext.endAccountOperation('account_switch');
+      // Before anything else: this catch either routes to the TOTP screen or
+      // rethrows, and both used to happen with the spinner still up.
+      dismissLoading();
+
+      if (!isTwoFactorError(e)) {
+        // Anything else is the caller's to report. Swallowing it here left the
+        // sheet exactly as it was — spinner gone, account unchanged, nothing
+        // said — which is indistinguishable from the tap never registering.
+        rethrow;
+      }
 
       final baseurl = account['serverUrl'];
       final protocol = baseurl.startsWith("https://") ? "https://" : "https://";
 
-      final msg = e.toString().toLowerCase();
       final password = await sessionService
           .retrievePasswordWithMultiplePatterns(account);
 
       if (password == null || password.isEmpty) {
         throw Exception('No password found for account');
       }
-      if (msg.contains('type \'null\'') &&
-          msg.contains('map<string') &&
-          !msg.contains('html') &&
-          !msg.contains('502') &&
-          !msg.contains('timeout')) {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => TotpPage(
-              protocol: protocol,
-              serverUrl: baseurl,
-              database: account['database'],
-              username: account['username'],
-              password: password,
-              addaccount: true,
-            ),
+      if (!context.mounted) return;
+
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => TotpPage(
+            protocol: protocol,
+            serverUrl: baseurl,
+            database: account['database'],
+            username: account['username'],
+            password: password,
+            addaccount: true,
           ),
-        );
-      }
+        ),
+      );
+    }
+  }
+
+  /// Puts [previous] back as the active session after a refused switch, so the
+  /// user stays signed in to the account they were already using.
+  Future<void> _restoreSession(
+    AppSessionData? previous,
+    SessionService sessionService,
+  ) async {
+    if (previous == null) return;
+    try {
+      await previous.saveToPrefs();
+      await OdooSessionManager.updateSession(previous);
+      sessionService.updateSession(previous);
+    } catch (_) {
+      /// Best effort: the dialog still tells the user what happened.
     }
   }
 
   String _parseAccountSwitchError(String error) {
     final errorLower = error.toLowerCase();
+
+    // First, because the message says "database" and would otherwise be
+    // caught by the wrong-database case below.
+    if (errorLower.contains(DatabaseExpiredException.message.toLowerCase())) {
+      return DatabaseExpiredException.message;
+    }
 
     if (errorLower.contains('access denied') ||
         errorLower.contains('invalid login') ||

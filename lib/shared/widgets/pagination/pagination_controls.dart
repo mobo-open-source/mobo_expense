@@ -1,12 +1,33 @@
 import 'package:flutter/material.dart';
+import 'package:hugeicons/hugeicons.dart';
 
-/// Reusable pagination controls widget with prev/next buttons and page info
+/// Pagination controls for a paged list/table view .
+///
+/// A bordered counter pill (`height: 36`, fully rounded, 13px w600 text)
+/// followed by 20px circular-ripple arrow buttons in the brand colour.
+/// Disabled arrows dim rather than disappearing, so the control doesn't
+/// change width as the user pages.
+///
+/// The pill deliberately carries **no** `BoxShadow`: shadows are reserved for
+/// cards and panels, and the pill reads as a chip, not a surface.
+///
+/// What is shown depends on the list size:
+///  * no records — nothing at all, not even a "0 of 0" pill;
+///  * up to [pageSize] records — only the count pill, as the list fits on one
+///    page and the arrows could never do anything;
+///  * more than [pageSize] records — the count pill and the arrows.
 class PaginationControls extends StatelessWidget {
   final bool canGoToPreviousPage;
   final bool canGoToNextPage;
   final VoidCallback onPreviousPage;
   final VoidCallback onNextPage;
   final String paginationText;
+
+  /// Total records the list holds, across all pages.
+  final int totalRecords;
+
+  /// Records per page; the arrows appear only when [totalRecords] exceeds it.
+  final int pageSize;
   final bool isDark;
   final ThemeData theme;
 
@@ -17,86 +38,99 @@ class PaginationControls extends StatelessWidget {
     required this.onPreviousPage,
     required this.onNextPage,
     required this.paginationText,
+    required this.totalRecords,
+    required this.pageSize,
     required this.isDark,
     required this.theme,
   });
 
   @override
   Widget build(BuildContext context) {
-    final Color disabled = isDark
-        ? Colors.white.withOpacity(0.28)
-        : Colors.black.withOpacity(0.28);
-    final Color iconActive = theme.primaryColor;
-    final Color iconInactive = disabled;
+    if (totalRecords <= 0) return const SizedBox.shrink();
+    final showArrows = totalRecords > pageSize;
+
+    // Same as mobo Events: black arrows (white in dark mode); one with
+    // nowhere to go dims to grey[400] / grey[600] and stays in its slot.
+    final Color activeColor = isDark ? Colors.white : Colors.black;
+    final Color disabledColor = isDark ? Colors.grey[600]! : Colors.grey[400]!;
 
     return Row(
       mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.end,
       children: [
-        /// Center pill displaying 1-2/2 style text
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF2B2B2B) : const Color(0xFFF3F4F6),
-            borderRadius: BorderRadius.circular(18),
+            color: isDark ? Colors.grey[800] : Colors.grey[100],
+            borderRadius: BorderRadius.circular(999),
             border: Border.all(
-              color: isDark
-                  ? Colors.white.withOpacity(0.10)
-                  : Colors.black.withOpacity(0.05),
+              color: isDark ? Colors.grey[700]! : Colors.grey[300]!,
             ),
-            boxShadow: [
-              BoxShadow(
-                color: isDark
-                    ? Colors.black.withOpacity(0.25)
-                    : Colors.black.withOpacity(0.06),
-                blurRadius: 10,
-                offset: const Offset(0, 4),
-              ),
-            ],
           ),
           child: Text(
             paginationText,
             style: TextStyle(
-              fontSize: 12,
+              color: isDark ? Colors.white70 : Colors.black87,
+              fontSize: 13,
               fontWeight: FontWeight.w600,
-              color: isDark
-                  ? Colors.white.withOpacity(0.9)
-                  : const Color(0xFF4B5563),
             ),
           ),
         ),
-
-        const SizedBox(width: 12),
-
-        /// Prev chevron (to the right of pill as in screenshot)
-        InkWell(
-          onTap: canGoToPreviousPage ? onPreviousPage : null,
-          customBorder: const CircleBorder(),
-          child: Padding(
-            padding: const EdgeInsets.all(4),
-            child: Icon(
-              Icons.chevron_left,
-              size: 20,
-              color: canGoToPreviousPage ? iconActive : iconInactive,
-            ),
+        if (showArrows) ...[
+          const SizedBox(width: 4),
+          _ArrowButton(
+            icon: HugeIcons.strokeRoundedArrowLeft01,
+            enabled: canGoToPreviousPage,
+            onTap: onPreviousPage,
+            activeColor: activeColor,
+            disabledColor: disabledColor,
           ),
-        ),
-
-        const SizedBox(width: 6),
-
-        /// Next chevron
-        InkWell(
-          onTap: canGoToNextPage ? onNextPage : null,
-          customBorder: const CircleBorder(),
-          child: Padding(
-            padding: const EdgeInsets.all(4),
-            child: Icon(
-              Icons.chevron_right,
-              size: 20,
-              color: canGoToNextPage ? iconActive : iconInactive,
-            ),
+          _ArrowButton(
+            icon: HugeIcons.strokeRoundedArrowRight01,
+            enabled: canGoToNextPage,
+            onTap: onNextPage,
+            activeColor: activeColor,
+            disabledColor: disabledColor,
           ),
-        ),
+        ],
       ],
+    );
+  }
+}
+
+class _ArrowButton extends StatelessWidget {
+  final List<List<dynamic>> icon;
+  final bool enabled;
+  final VoidCallback onTap;
+  final Color activeColor;
+  final Color disabledColor;
+
+  const _ArrowButton({
+    required this.icon,
+    required this.enabled,
+    required this.onTap,
+    required this.activeColor,
+    required this.disabledColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: enabled ? onTap : null,
+      customBorder: const CircleBorder(),
+      child: SizedBox(
+        width: 32,
+        height: 36,
+        child: Center(
+          child: HugeIcon(
+            icon: icon,
+            size: 20,
+            color: enabled ? activeColor : disabledColor,
+          ),
+        ),
+      ),
     );
   }
 }

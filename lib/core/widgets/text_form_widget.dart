@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:hugeicons/hugeicons.dart';
 import 'package:provider/provider.dart';
 import '../../provider/auth_provider.dart';
-import '../constants/constants.dart';
+import '../theme/app_theme.dart';
 
 Widget textFormWidget({
   final Function? onclick,
@@ -20,15 +21,18 @@ Widget textFormWidget({
 
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(12),
         ),
         child: Row(
           children: [
             Padding(padding: const EdgeInsets.only(left: 12), child: icon),
             Expanded(
               child: TextFormField(
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.secondary,
+                cursorColor: AppTheme.primaryColor,
+                style: GoogleFonts.manrope(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: Colors.black,
                 ),
 
                 controller: controller,
@@ -44,11 +48,15 @@ Widget textFormWidget({
                   ),
 
                   border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(12),
                     borderSide: BorderSide.none,
                   ),
                   hintText: hintText,
-                  hintStyle: MoboText.body,
+                  hintStyle: GoogleFonts.manrope(
+                    fontSize: 14,
+                    fontStyle: FontStyle.italic,
+                    color: Colors.grey[400],
+                  ),
                 ),
               ),
             ),

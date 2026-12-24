@@ -1,4 +1,4 @@
-import 'package:card_loading/card_loading.dart';
+import 'package:mobo_expenses/shared/widgets/loaders/app_shimmer.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobo_expenses/features/home/expense/payment_slip.dart';
@@ -32,6 +32,7 @@ void main() {
       () => expenseProvider.gettingSearchedExpense(
         any(),
         admin: any(named: 'admin'),
+        filter: any(named: 'filter'),
         reset: any(named: 'reset'),
       ),
     ).thenAnswer((_) async {});
@@ -80,7 +81,7 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.byType(CardLoading), findsWidgets);
+    expect(find.byType(ShimmerBox), findsWidgets);
   });
 
   testWidgets("payment slip page  with no payment slip", (

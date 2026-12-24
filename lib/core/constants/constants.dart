@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../theme/app_theme.dart';
 
 class MoboText {
   static TextStyle logo = TextStyle(
@@ -66,7 +67,10 @@ class MoboRadius {
 }
 
 class MoboColor {
-  static Color redColor = Color(0xFFC03355);
+  /// The app's one brand colour. Defined by [AppTheme.primaryColor] so the
+  /// theme, this constant and the bare [primaryColor] below cannot drift
+  /// apart — they were three separate copies of the same literal.
+  static const Color redColor = AppTheme.primaryColor;
   static Color white = Color(0xFFF7F7F7);
 }
 
@@ -93,7 +97,7 @@ String authBgImg = 'assets/auth_bg_img.jpg';
 String profile = 'assets/profile.jpg';
 String category = 'assets/images.jpeg';
 
-const Color primaryColor = Color(0xFFC03355);
+const Color primaryColor = AppTheme.primaryColor;
 
 final whiteColor = Colors.white;
 
@@ -102,4 +106,4 @@ final backgroundColor = Color(0xFFF7F7F7);
 final secondaryColor = const Color(0xFF9EA700);
 final fillColor = const Color(0xFFF1F3F5);
 
-final blackColor =  Colors.black87;
+final blackColor = Colors.black87;

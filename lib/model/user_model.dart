@@ -1,3 +1,5 @@
+import '../core/utils/odoo_binary.dart';
+
 class UserModel {
   final int id;
   final String name;
@@ -43,7 +45,7 @@ class UserModel {
       id: json['id'],
       name: json['name'] ?? '',
       jobTitle: json['job_title'] == false ? null : json['job_title'],
-      image1920: json['image_1920'] == false ? null : json['image_1920'],
+      image1920: OdooBinary.base64Of(json['image_1920']),
       workEmail: json['work_email'] == false ? null : json['work_email'],
       workPhone: json['work_phone'] == false ? null : json['work_phone'],
       userDetails: json['employee_id'] == false ? null : json['employee_id'],

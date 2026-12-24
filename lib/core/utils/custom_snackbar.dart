@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../services/sign_out_scope.dart';
+
 enum SnackBarType { info, success, warning, error }
 
 class CustomSnackBar {
@@ -21,6 +23,14 @@ class CustomSnackBar {
     Duration duration,
   ) {
     if (!context.mounted) {
+      return;
+    }
+
+    // Requests still in flight when the session is cleared fail on purpose;
+    // reporting them would drop a server error over the login screen. See
+    // [SignOutScope].
+    if (SignOutScope.isSigningOut &&
+        (type == SnackBarType.error || type == SnackBarType.warning)) {
       return;
     }
 

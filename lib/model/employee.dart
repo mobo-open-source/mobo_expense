@@ -1,5 +1,6 @@
-import 'dart:convert';
 import 'dart:typed_data';
+
+import '../core/utils/odoo_binary.dart';
 
 class Employee {
   final int id;
@@ -18,62 +19,15 @@ class Employee {
     this.companyId,
   });
 
-  Uint8List? get imageBytes {
-    if (image1920 == null || image1920!.isEmpty) {
-      return null;
-    }
+  /// The image when it is one Flutter can paint (JPEG, PNG, GIF, WebP, BMP).
+  Uint8List? get imageBytes => OdooBinary.rasterBytesOf(image1920);
 
-    try {
-      var data = image1920!.trim();
-
-      if (data.contains(',')) {
-        data = data.split(',').last.trim();
-      }
-
-      final padding = data.length % 4;
-      if (padding != 0) {
-        data = data.padRight(data.length + (4 - padding), '=');
-      }
-
-      final bytes = base64Decode(data);
-
-      if (bytes.length < 4) {
-        return null;
-      }
-
-      final b0 = bytes[0];
-      final b1 = bytes[1];
-      final b2 = bytes[2];
-      final b3 = bytes[3];
-
-      final isJpeg = b0 == 0xFF && b1 == 0xD8;
-
-      /// JPEG
-      final isPng = b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47;
-
-      /// PNG
-
-      if (!isJpeg && !isPng) {
-        return null;
-      }
-
-      return bytes;
-    } catch (e) {
-      return null;
-    }
-  }
+  /// The generated initials avatar Odoo stores when there is no photo.
+  String? get avatarSvg => OdooBinary.svgOf(image1920);
 
   factory Employee.fromJson(Map<String, dynamic> json) {
-    final rawImage = json['image_1920'];
-
-    String? image;
-    if (rawImage == false || rawImage == null || rawImage == '') {
-      image = null;
-    } else if (rawImage is String) {
-      image = rawImage;
-    } else {
-      image = null;
-    }
+    // A string up to Odoo 19, a `{content, size}` dict from 20 on.
+    final String? image = OdooBinary.base64Of(json['image_1920']);
 
     return Employee(
       id: json['id'] as int,

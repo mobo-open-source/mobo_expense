@@ -14,7 +14,7 @@ Widget openAttachment(ExpenseAttachmentModel att) {
 
   return GestureDetector(
     onTap: () async {
-      await _openFile(att);
+      await openAttachmentFile(att);
     },
     child: Center(
       child: Column(
@@ -29,7 +29,9 @@ Widget openAttachment(ExpenseAttachmentModel att) {
   );
 }
 
-Future<void> _openFile(ExpenseAttachmentModel att) async {
+/// Writes the attachment to a temporary file and opens it in whatever the
+/// device uses for that kind of file.
+Future<void> openAttachmentFile(ExpenseAttachmentModel att) async {
   final bytes = base64Decode(att.datas!);
   final dir = await getTemporaryDirectory();
   final file = File('${dir.path}/${att.name}');

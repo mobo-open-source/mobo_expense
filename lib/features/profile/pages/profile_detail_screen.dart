@@ -28,7 +28,7 @@ class ProfileDetailScreen extends StatefulWidget {
 class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
   bool _isEditMode = false;
   bool _isSaving = false;
-  bool _isShowingLoadingDialog = false;
+  bool _isSavingImage = false;
   bool _saveSuccess = false;
   File? _pickedImageFile;
   String? _pickedImageBase64;
@@ -58,27 +58,38 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     return size * scale;
   }
 
+  /// Held so the listener added in [initState] can be removed in [dispose]
+  /// without reaching for a context that is already going away.
+  ProfileProvider? _profile;
+
   @override
   void initState() {
     super.initState();
+    _profile = context.read<ProfileProvider>()..addListener(_onProfileChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _updateControllers();
       _loadRelatedCompany();
     });
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
+  // There is deliberately no `didChangeDependencies` here. It used to refill
+  // every field from the saved profile, and Flutter calls it whenever anything
+  // this State depends on changes — `build` reads `MediaQuery` through `_rs`,
+  // and opening or closing the keyboard changes `MediaQuery`. So closing the
+  // keyboard (or pressing Enter, which closes it) silently put the previous
+  // value back over whatever had just been typed.
 
-    /// Update controllers whenever the provider data changes
-    if (mounted) {
-      _updateControllers();
-    }
+  /// Refills the fields when the saved profile itself changes — the first load,
+  /// a refresh, a switch of account — but never while the user is editing, so
+  /// a pull-to-refresh or a background sync cannot overwrite what they typed.
+  void _onProfileChanged() {
+    if (!mounted || _isEditMode || _isSaving) return;
+    _updateControllers();
   }
 
   @override
   void dispose() {
+    _profile?.removeListener(_onProfileChanged);
     _nameController.dispose();
     _emailController.dispose();
     _phoneController.dispose();
@@ -99,17 +110,26 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     return s;
   }
 
+  /// Puts the saved profile into the edit fields.
+  ///
+  /// Only a field whose text actually differs is touched: assigning the same
+  /// text to a controller still resets its cursor and selection, and a refresh
+  /// that changed nothing should not do that.
   void _updateControllers() {
-    final provider = context.read<ProfileProvider>();
-    final userData = provider.userData;
-    if (userData != null) {
-      _nameController.text = _normalizeForEdit(userData['name']);
-      _emailController.text = _normalizeForEdit(userData['email']);
-      _phoneController.text = _normalizeForEdit(userData['phone']);
-      _mobileController.text = _normalizeForEdit(userData['mobile']);
-      _websiteController.text = _normalizeForEdit(userData['website']);
-      _functionController.text = _normalizeForEdit(userData['function']);
+    final userData = _profile?.userData;
+    if (userData == null) return;
+
+    void seed(TextEditingController controller, String field) {
+      final text = _normalizeForEdit(userData[field]);
+      if (controller.text != text) controller.text = text;
     }
+
+    seed(_nameController, 'name');
+    seed(_emailController, 'email');
+    seed(_phoneController, 'phone');
+    seed(_mobileController, 'mobile');
+    seed(_websiteController, 'website');
+    seed(_functionController, 'function');
   }
 
   Future<void> _loadRelatedCompany() async {
@@ -143,8 +163,8 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
 
       setState(() => _pickedImageBase64 = base64Encode(bytes));
 
-      await _saveImage();
-      if (mounted) {
+      final saved = await _saveImage();
+      if (saved && mounted) {
         if (HapticsService.isSupported) {
           await HapticsService.success();
         }
@@ -232,25 +252,34 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     );
   }
 
-  Future<void> _saveImage() async {
-    if (_pickedImageBase64 == null || !mounted) return;
+  /// Whether the picture actually reached the server.
+  ///
+  /// The write throws now instead of being queued offline, so the caller has
+  /// to know: reporting "Image updated successfully" after a refusal is how a
+  /// picture that never left the phone looked saved.
+  Future<bool> _saveImage() async {
+    if (_pickedImageBase64 == null || !mounted) return false;
 
-    final navigator = Navigator.of(context);
-    _showLoadingDialog(context, 'Saving Image');
+    if (_isSavingImage) return false;
+
+    // The loading state lives on the camera badge that started this.
+    setState(() => _isSavingImage = true);
+    String? saveError;
     try {
       final provider = context.read<ProfileProvider>();
       await provider.updateProfileImage(_pickedImageBase64!);
     } catch (e) {
-      if (mounted) {
-        CustomSnackbar.showError(context, 'Failed to update image: $e');
-      }
+      saveError = e.toString().replaceFirst('Exception: ', '');
     } finally {
-      if (!mounted) return;
-      if (_isShowingLoadingDialog) {
-        _isShowingLoadingDialog = false;
-        if (navigator.canPop()) navigator.pop();
-      }
+      if (mounted) setState(() => _isSavingImage = false);
     }
+    if (!mounted) return saveError == null;
+
+    if (saveError != null) {
+      CustomSnackbar.showError(context, 'Failed to update image: $saveError');
+      return false;
+    }
+    return true;
   }
 
   Future<void> _saveAllChanges() async {
@@ -262,65 +291,46 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
       return;
     }
 
+    if (_isSaving) return;
     setState(() => _isSaving = true);
-    _showLoadingDialog(context, 'Saving Changes');
 
     bool isSuccess = false;
+    String? saveError;
 
     try {
       final provider = context.read<ProfileProvider>();
       final userData = provider.userData!;
 
-      final userUpdates = <String, dynamic>{};
-      final partnerUpdates = <String, dynamic>{};
+      // Which model each field belongs to is the provider's call, not the
+      // screen's: it depends on the connected release and, for phone and
+      // mobile, on this server's schema. See ProfileProvider.saveProfileEdits.
+      final changes = <String, dynamic>{};
+      _editableFields().forEach((field, controller) {
+        final value = controller.text.trim();
+        if (value != _normalizeForEdit(userData[field])) {
+          changes[field] = value;
+        }
+      });
 
-      if (_nameController.text.trim() != _normalizeForEdit(userData['name'])) {
-        userUpdates['name'] = _nameController.text.trim();
-      }
-      if (_emailController.text.trim() !=
-          _normalizeForEdit(userData['email'])) {
-        userUpdates['email'] = _emailController.text.trim();
-      }
-      if (_phoneController.text.trim() !=
-          _normalizeForEdit(userData['phone'])) {
-        partnerUpdates['phone'] = _phoneController.text.trim();
-      }
-      if (_mobileController.text.trim() !=
-          _normalizeForEdit(userData['mobile'])) {
-        /// Correct mapping: Work Mobile -> res.partner.mobile
-        partnerUpdates['mobile'] = _mobileController.text.trim();
-      }
-      if (_websiteController.text.trim() !=
-          _normalizeForEdit(userData['website'])) {
-        partnerUpdates['website'] = _websiteController.text.trim();
-      }
-      if (_functionController.text.trim() !=
-          _normalizeForEdit(userData['function'])) {
-        partnerUpdates['function'] = _functionController.text.trim();
-      }
-
-      if (userUpdates.isNotEmpty) {
-        await provider.updateProfileFields(userUpdates);
-      }
-      if (partnerUpdates.isNotEmpty) {
-        await provider.updatePartnerFields(partnerUpdates);
-      }
+      await provider.saveProfileEdits(changes);
 
       isSuccess = true;
       _saveSuccess = true;
+      // The provider refreshed its data while this was still in edit mode, so
+      // the listener skipped it; the fields are brought in line here, once.
+      _updateControllers();
       setState(() => _isEditMode = false);
     } catch (e) {
       isSuccess = false;
+      // Kept so the snackbar can say what the server refused, rather than
+      // "Failed to save changes" for every cause.
+      saveError = e.toString().replaceFirst('Exception: ', '');
     } finally {
       if (!mounted) return;
 
-      /// FIRST close loading dialog
-      if (_isShowingLoadingDialog) {
-        _isShowingLoadingDialog = false;
-        Navigator.of(context).pop();
-      }
+      /// Clear the in-button loading state first, THEN show the snackbar
+      setState(() => _isSaving = false);
 
-      /// THEN show snackbar
       if (isSuccess) {
         if (HapticsService.isSupported) {
           await HapticsService.success();
@@ -330,10 +340,11 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
         if (HapticsService.isSupported) {
           await HapticsService.error();
         }
-        CustomSnackbar.showError(context, 'Failed to save changes');
+        CustomSnackbar.showError(
+          context,
+          saveError ?? 'Failed to save changes',
+        );
       }
-
-      setState(() => _isSaving = false);
     }
   }
 
@@ -350,20 +361,35 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     }
   }
 
+  /// The text-editable rows currently on screen, keyed by Odoo field name.
+  ///
+  /// Filtered by availability, so a field this server does not define is
+  /// neither diffed for unsaved changes nor sent on save — its controller
+  /// still holds seeded text, but no row is showing it.
+  Map<String, TextEditingController> _editableFields() {
+    final provider = context.read<ProfileProvider>();
+    return <String, TextEditingController>{
+      'name': _nameController,
+      'email': _emailController,
+      'phone': _phoneController,
+      'mobile': _mobileController,
+      'website': _websiteController,
+      'function': _functionController,
+    }..removeWhere((field, _) => !provider.isProfileFieldAvailable(field));
+  }
+
   bool _hasUnsavedChanges() {
     final provider = context.read<ProfileProvider>();
     final userData = provider.userData;
     if (userData == null) return false;
 
-    return _nameController.text.trim() != _normalizeForEdit(userData['name']) ||
-        _emailController.text.trim() != _normalizeForEdit(userData['email']) ||
-        _phoneController.text.trim() != _normalizeForEdit(userData['phone']) ||
-        _mobileController.text.trim() !=
-            _normalizeForEdit(userData['mobile']) ||
-        _websiteController.text.trim() !=
-            _normalizeForEdit(userData['website']) ||
-        _functionController.text.trim() !=
-            _normalizeForEdit(userData['function']);
+    // A field the server does not have is never shown, so it can never hold
+    // an unsaved change — counting it would warn about edits the user could
+    // not have made.
+    return _editableFields().entries.any(
+      (entry) =>
+          entry.value.text.trim() != _normalizeForEdit(userData[entry.key]),
+    );
   }
 
   Future<bool> _showUnsavedChangesDialog() async {
@@ -378,58 +404,22 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     return result ?? false;
   }
 
-  void _showLoadingDialog(BuildContext context, String message) {
-    if (_isShowingLoadingDialog || !mounted) return;
-    _isShowingLoadingDialog = true;
-
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => Dialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        backgroundColor: isDark ? const Color(0xFF212121) : Colors.white,
-        elevation: 8,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? Colors.white.withOpacity(0.12)
-                      : const Color(0xFF1E88E5).withOpacity(0.1),
-                  shape: BoxShape.circle,
-                ),
-                child: LoadingAnimationWidget.fourRotatingDots(
-                  color: isDark ? Colors.white : const Color(0xFF1E88E5),
-                  size: 32,
-                ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                message,
-                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: isDark ? Colors.white : Colors.grey[900],
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Please wait while we process your request',
-                style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                  color: isDark ? Colors.grey[400] : Colors.grey[600],
-                ),
-                textAlign: TextAlign.center,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+  /// Disposes the Edit Address dialog's own controllers once it is actually
+  /// gone rather than the moment its `pop()` is requested.
+  ///
+  /// [Navigator.pop] only starts the dialog route's exit transition; the
+  /// `CustomTextField`s bound to these controllers stay mounted and
+  /// rebuilding for its duration. Disposing them immediately after `pop()`
+  /// used to crash with "A TextEditingController was used after being
+  /// disposed" mid fade-out — a full route-transition duration is the
+  /// shortest safe margin, since there is no callback for "the popped route
+  /// finished leaving".
+  void _disposeAddressControllers(List<TextEditingController> controllers) {
+    Future.delayed(const Duration(milliseconds: 400), () {
+      for (final controller in controllers) {
+        controller.dispose();
+      }
+    });
   }
 
   void _showEditAddressDialog() {
@@ -466,199 +456,276 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
         ? userData['state_id'][0] as int
         : null;
 
+    final rootContext = context;
+    var addressSaving = false;
+
+    // Kicked off before the dialog opens rather than from inside its builder:
+    // loadStates notifies its listeners synchronously, and doing that mid-build
+    // throws "setState() called during build" and leaves the dropdown stuck on
+    // "Loading..." because the failed notification never reaches it.
+    if (selectedCountryId != null &&
+        provider.states.isEmpty &&
+        !provider.isLoadingStates) {
+      provider.loadStates(selectedCountryId);
+    }
+
     showDialog(
       context: context,
       barrierDismissible: false,
+      // Consumer, not the captured read: the dialog is its own route, so
+      // without this it never rebuilds and the country/state lists stay on
+      // whatever they held the moment it opened.
       builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          if (selectedCountryId != null &&
-              provider.states.isEmpty &&
-              !provider.isLoadingStates) {
-            provider.loadStates(selectedCountryId!);
-          }
+        builder: (context, setDialogState) => Consumer<ProfileProvider>(
+          builder: (context, provider, _) {
+            return PopScope(
+              canPop: !addressSaving,
+              child: AlertDialog(
+                backgroundColor: isDark ? Colors.grey[850] : Colors.white,
+                surfaceTintColor: Colors.transparent,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                title: Text(
+                  'Edit Address',
+                  style: TextStyle(
+                    color: isDark ? Colors.white : Colors.black87,
+                  ),
+                ),
+                content: SingleChildScrollView(
+                  child: SizedBox(
+                    width: 400,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Each input is offered only where the server defines the
+                        // field behind it, matching the rows on the screen itself.
+                        if (provider.isProfileFieldAvailable('street')) ...[
+                          CustomTextField(
+                            controller: streetController,
+                            labelText: 'Street Address',
+                            hintText: 'Enter street address',
+                            isDark: isDark,
+                            validator: (value) =>
+                                value == null || value.trim().isEmpty
+                                ? 'This field is required'
+                                : null,
+                          ),
+                          const SizedBox(height: 16),
+                        ],
+                        if (provider.isProfileFieldAvailable('street2')) ...[
+                          CustomTextField(
+                            controller: street2Controller,
+                            labelText: 'Street Address 2',
+                            hintText: 'Apartment, suite, etc. (optional)',
+                            isDark: isDark,
+                          ),
+                          const SizedBox(height: 16),
+                        ],
+                        if (provider.isProfileFieldAvailable('city')) ...[
+                          CustomTextField(
+                            controller: cityController,
+                            labelText: 'City',
+                            hintText: 'Enter city',
+                            isDark: isDark,
+                          ),
+                          const SizedBox(height: 16),
+                        ],
+                        if (provider.isProfileFieldAvailable('zip')) ...[
+                          CustomTextField(
+                            controller: zipController,
+                            labelText: 'ZIP Code',
+                            hintText: 'Enter ZIP code',
+                            isDark: isDark,
+                            keyboardType: TextInputType.number,
+                          ),
+                          const SizedBox(height: 16),
+                        ],
+                        if (provider.isProfileFieldAvailable('country_id')) ...[
+                          _buildCountryDropdown(
+                            selectedCountryId: selectedCountryId,
+                            countries: provider.countries,
+                            isLoading: provider.isLoadingCountries,
+                            isDark: isDark,
+                            theme: theme,
+                            onChanged: (countryId) {
+                              setDialogState(() {
+                                selectedCountryId = countryId;
+                                selectedStateId = null;
+                              });
+                              if (countryId != null) {
+                                provider.loadStates(countryId);
+                              }
+                            },
+                          ),
+                          const SizedBox(height: 16),
+                        ],
+                        if (provider.isProfileFieldAvailable('state_id'))
+                          _buildStateDropdown(
+                            selectedStateId: selectedStateId,
+                            states: provider.states,
+                            isLoading: provider.isLoadingStates,
+                            isDark: isDark,
+                            theme: theme,
+                            enabled: selectedCountryId != null,
+                            onChanged: (stateId) {
+                              setDialogState(() => selectedStateId = stateId);
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: addressSaving
+                        ? null
+                        : () {
+                            Navigator.pop(context);
+                            // pop() only starts the dialog's exit transition — these
+                            // fields stay mounted and animating for it, so disposing
+                            // their controllers here crashes them mid-fade. Deferred
+                            // past that, same as the Save handler below.
+                            _disposeAddressControllers([
+                              streetController,
+                              street2Controller,
+                              cityController,
+                              zipController,
+                            ]);
+                          },
+                    style: TextButton.styleFrom(
+                      foregroundColor: isDark
+                          ? Colors.grey[400]
+                          : Colors.grey[700],
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                    child: const Text('Cancel'),
+                  ),
+                  ElevatedButton(
+                    onPressed: addressSaving
+                        ? null
+                        : () async {
+                            final hasStreet = provider.isProfileFieldAvailable(
+                              'street',
+                            );
+                            if (hasStreet &&
+                                streetController.text.trim().isEmpty) {
+                              CustomSnackbar.showError(
+                                context,
+                                'Street address is required',
+                              );
+                              return;
+                            }
+                            // The whole address is written as one payload, so a field
+                            // the server does not define has to be left out rather than
+                            // sent as false — Odoo rejects the entire write for one
+                            // unrecognized name.
+                            final addressData = <String, dynamic>{
+                              if (hasStreet)
+                                'street': streetController.text.trim(),
+                              if (provider.isProfileFieldAvailable('street2'))
+                                'street2': street2Controller.text.trim().isEmpty
+                                    ? false
+                                    : street2Controller.text.trim(),
+                              if (provider.isProfileFieldAvailable('city'))
+                                'city': cityController.text.trim().isEmpty
+                                    ? false
+                                    : cityController.text.trim(),
+                              if (provider.isProfileFieldAvailable('zip'))
+                                'zip': zipController.text.trim().isEmpty
+                                    ? false
+                                    : zipController.text.trim(),
+                              if (provider.isProfileFieldAvailable(
+                                'country_id',
+                              ))
+                                'country_id': selectedCountryId ?? false,
+                              if (provider.isProfileFieldAvailable('state_id'))
+                                'state_id': selectedStateId ?? false,
+                            };
 
-          return AlertDialog(
-            backgroundColor: isDark ? Colors.grey[850] : Colors.white,
-            surfaceTintColor: Colors.transparent,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
-            title: Text(
-              'Edit Address',
-              style: TextStyle(
-                color: isDark ? Colors.white : Colors.black87,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            content: SingleChildScrollView(
-              child: SizedBox(
-                width: 400,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CustomTextField(
-                      controller: streetController,
-                      labelText: 'Street Address',
-                      hintText: 'Enter street address',
-                      isDark: isDark,
-                      validator: (value) =>
-                          value == null || value.trim().isEmpty
-                          ? 'This field is required'
+                            // The dialog stays open with Save in its loading state while
+                            // the write runs, then closes either way so the snackbar
+                            // is not hidden under it.
+                            setDialogState(() => addressSaving = true);
+                            Object? saveError;
+                            try {
+                              await provider.updateAddressFields(addressData);
+                            } catch (e) {
+                              saveError = e;
+                            }
+
+                            if (context.mounted) Navigator.of(context).pop();
+
+                            // Same reason as Cancel: the dialog (and the
+                            // CustomTextFields reading these controllers) is still
+                            // animating out, not gone yet, so disposal has to wait for
+                            // that to finish.
+                            _disposeAddressControllers([
+                              streetController,
+                              street2Controller,
+                              cityController,
+                              zipController,
+                            ]);
+
+                            if (!rootContext.mounted) return;
+                            if (saveError == null) {
+                              CustomSnackbar.showSuccess(
+                                rootContext,
+                                'Address updated successfully',
+                              );
+                            } else {
+                              CustomSnackbar.showError(
+                                rootContext,
+                                'Failed to update address: $saveError',
+                              );
+                            }
+                          },
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: theme.primaryColor,
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor: addressSaving
+                          ? theme.primaryColor
                           : null,
+                      disabledForegroundColor: addressSaving
+                          ? Colors.white
+                          : null,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 24,
+                        vertical: 12,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8),
+                      ),
                     ),
-                    const SizedBox(height: 16),
-                    CustomTextField(
-                      controller: street2Controller,
-                      labelText: 'Street Address 2',
-                      hintText: 'Apartment, suite, etc. (optional)',
-                      isDark: isDark,
-                    ),
-                    const SizedBox(height: 16),
-                    CustomTextField(
-                      controller: cityController,
-                      labelText: 'City',
-                      hintText: 'Enter city',
-                      isDark: isDark,
-                    ),
-                    const SizedBox(height: 16),
-                    CustomTextField(
-                      controller: zipController,
-                      labelText: 'ZIP Code',
-                      hintText: 'Enter ZIP code',
-                      isDark: isDark,
-                      keyboardType: TextInputType.number,
-                    ),
-                    const SizedBox(height: 16),
-                    _buildCountryDropdown(
-                      selectedCountryId: selectedCountryId,
-                      countries: provider.countries,
-                      isLoading: provider.isLoadingCountries,
-                      isDark: isDark,
-                      theme: theme,
-                      onChanged: (countryId) {
-                        setDialogState(() {
-                          selectedCountryId = countryId;
-                          selectedStateId = null;
-                        });
-                        if (countryId != null) {
-                          provider.loadStates(countryId);
-                        }
-                      },
-                    ),
-                    const SizedBox(height: 16),
-                    _buildStateDropdown(
-                      selectedStateId: selectedStateId,
-                      states: provider.states,
-                      isLoading: provider.isLoadingStates,
-                      isDark: isDark,
-                      theme: theme,
-                      enabled: selectedCountryId != null,
-                      onChanged: (stateId) {
-                        setDialogState(() => selectedStateId = stateId);
-                      },
-                    ),
-                  ],
-                ),
+                    child: addressSaving
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              LoadingAnimationWidget.staggeredDotsWave(
+                                color: Colors.white,
+                                size: 18,
+                              ),
+                              const SizedBox(width: 10),
+                              const Text(
+                                'Saving...',
+                                style: TextStyle(fontWeight: FontWeight.bold),
+                              ),
+                            ],
+                          )
+                        : const Text('Save'),
+                  ),
+                ],
               ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () {
-                  Navigator.pop(context);
-                  streetController.dispose();
-                  street2Controller.dispose();
-                  cityController.dispose();
-                  zipController.dispose();
-                },
-                style: TextButton.styleFrom(
-                  foregroundColor: isDark ? Colors.grey[400] : Colors.grey[700],
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 12,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-                child: const Text(
-                  'Cancel',
-                  style: TextStyle(fontWeight: FontWeight.w500),
-                ),
-              ),
-              ElevatedButton(
-                onPressed: () async {
-                  if (streetController.text.trim().isEmpty) {
-                    CustomSnackbar.showError(
-                      context,
-                      'Street address is required',
-                    );
-                    return;
-                  }
-                  final addressData = {
-                    'street': streetController.text.trim(),
-                    'street2': street2Controller.text.trim().isEmpty
-                        ? false
-                        : street2Controller.text.trim(),
-                    'city': cityController.text.trim().isEmpty
-                        ? false
-                        : cityController.text.trim(),
-                    'zip': zipController.text.trim().isEmpty
-                        ? false
-                        : zipController.text.trim(),
-                    'country_id': selectedCountryId ?? false,
-                    'state_id': selectedStateId ?? false,
-                  };
-
-                  final navigator = Navigator.of(context);
-                  navigator.pop();
-
-                  streetController.dispose();
-                  street2Controller.dispose();
-                  cityController.dispose();
-                  zipController.dispose();
-
-                  _showLoadingDialog(context, 'Updating Address');
-                  try {
-                    await provider.updateAddressFields(addressData);
-                    if (mounted) {
-                      _isShowingLoadingDialog = false;
-                      navigator.pop();
-                      CustomSnackbar.showSuccess(
-                        context,
-                        'Address updated successfully',
-                      );
-                    }
-                  } catch (e) {
-                    if (mounted) {
-                      _isShowingLoadingDialog = false;
-                      navigator.pop();
-                      CustomSnackbar.showError(
-                        context,
-                        'Failed to update address: $e',
-                      );
-                    }
-                  }
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: theme.primaryColor,
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 12,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-                child: const Text(
-                  'Save',
-                  style: TextStyle(fontWeight: FontWeight.w500),
-                ),
-              ),
-            ],
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
@@ -824,7 +891,9 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
     await loadCompanies();
     if (!mounted) return;
 
-    await showDialog(
+    int? savingCompanyId;
+
+    await showDialog<void>(
       context: context,
       builder: (ctx) {
         return StatefulBuilder(
@@ -862,13 +931,10 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                       height: 320,
                       width: double.infinity,
                       child: loading
-                          ? Center(
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                valueColor: AlwaysStoppedAnimation<Color>(
-                                  theme.primaryColor,
-                                ),
-                              ),
+                          ? ListShimmer.buildListShimmer(
+                              ctx,
+                              itemCount: 3,
+                              type: ShimmerType.simple,
                             )
                           : companies.isEmpty
                           ? Center(
@@ -896,7 +962,13 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                                 return ListTile(
                                   dense: true,
                                   title: Text(c['name'] ?? ''),
-                                  trailing: selected
+                                  enabled: savingCompanyId == null,
+                                  trailing: savingCompanyId == c['id']
+                                      ? LoadingAnimationWidget.staggeredDotsWave(
+                                          color: theme.primaryColor,
+                                          size: 20,
+                                        )
+                                      : selected
                                       ? Icon(
                                           Icons.check,
                                           color: theme.primaryColor,
@@ -904,7 +976,39 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                                         )
                                       : null,
                                   onTap: () async {
-                                    Navigator.of(ctx).pop(c);
+                                    if (savingCompanyId != null) return;
+                                    final companyId = c['id'] as int?;
+                                    setDlg(() => savingCompanyId = companyId);
+                                    String? failure;
+                                    try {
+                                      await provider.updateRelatedCompany(
+                                        companyId,
+                                      );
+                                    } catch (e) {
+                                      failure = e.toString();
+                                    } finally {
+                                      if (ctx.mounted) {
+                                        setDlg(() => savingCompanyId = null);
+                                      }
+                                    }
+                                    if (ctx.mounted) Navigator.of(ctx).pop();
+                                    if (!mounted) return;
+                                    if (failure == null) {
+                                      setState(() {
+                                        _relatedCompanyId = companyId;
+                                        _relatedCompanyName = c['name']
+                                            ?.toString();
+                                      });
+                                      CustomSnackbar.showSuccess(
+                                        context,
+                                        'Related Company updated',
+                                      );
+                                    } else {
+                                      CustomSnackbar.showError(
+                                        context,
+                                        'Failed to update related company: $failure',
+                                      );
+                                    }
                                   },
                                 );
                               },
@@ -915,7 +1019,9 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
               ),
               actions: [
                 TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
+                  onPressed: savingCompanyId != null
+                      ? null
+                      : () => Navigator.of(ctx).pop(),
                   child: const Text('Cancel'),
                 ),
               ],
@@ -923,33 +1029,163 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
           },
         );
       },
-    ).then((selected) async {
-      if (selected is Map<String, dynamic>) {
-        try {
-          _showLoadingDialog(context, 'Updating Related Company');
-          await provider.updateRelatedCompany(selected['id'] as int?);
-          if (!mounted) return;
-          _isShowingLoadingDialog = false;
-          Navigator.of(context).pop();
-          setState(() {
-            _relatedCompanyId = selected['id'] as int?;
-            _relatedCompanyName = selected['name']?.toString();
-          });
-          CustomSnackbar.showSuccess(context, 'Related Company updated');
-        } catch (e) {
-          if (mounted) {
-            _isShowingLoadingDialog = false;
-            Navigator.of(context).pop();
-            CustomSnackbar.showError(
-              context,
-              'Failed to update related company: $e',
-            );
-          }
-        }
-      }
-    });
+    );
   }
 
+  /// The profile rows this server can actually store, in display order.
+  ///
+  /// A field the connected Odoo does not define is left out entirely rather
+  /// than shown as an empty row: the row would offer an edit whose value the
+  /// write path has nowhere to put, so it would be dropped without an error.
+  /// Availability is unknown until the first fetch resolves it, and unknown
+  /// counts as present — see [ProfileProvider.isProfileFieldAvailable].
+  List<Widget> _buildProfileRows(
+    BuildContext context,
+    ProfileProvider provider,
+    Map<String, dynamic> userData,
+    bool isEditingDisabled,
+  ) {
+    final rows = <Widget>[];
+
+    // The gap belongs before each row, so a hidden row takes its spacing with
+    // it instead of leaving a double gap behind.
+    void add(String field, Widget Function() row, {double gap = 16}) {
+      if (!provider.isProfileFieldAvailable(field)) return;
+      if (rows.isNotEmpty) rows.add(SizedBox(height: gap));
+      rows.add(row());
+    }
+
+    add(
+      'name',
+      () => _buildCustomTextField(
+        context,
+        'Full Name',
+        userData['name']?.toString(),
+        HugeIcons.strokeRoundedUserAccount,
+        disabled: isEditingDisabled,
+        controller: _nameController,
+      ),
+    );
+    add(
+      'email',
+      () => _buildCustomTextField(
+        context,
+        'Email',
+        userData['email']?.toString(),
+        HugeIcons.strokeRoundedMail01,
+        disabled: isEditingDisabled,
+        controller: _emailController,
+        keyboardType: TextInputType.emailAddress,
+        showNonEditableMessage: false,
+      ),
+    );
+    add(
+      'phone',
+      () => _buildCustomTextField(
+        context,
+        'Phone',
+        userData['phone']?.toString(),
+        HugeIcons.strokeRoundedCall02,
+        disabled: isEditingDisabled,
+        controller: _phoneController,
+        keyboardType: TextInputType.phone,
+      ),
+    );
+    add(
+      'mobile',
+      () => _buildCustomTextField(
+        context,
+        'Mobile',
+        userData['mobile']?.toString(),
+        HugeIcons.strokeRoundedSmartPhone01,
+        disabled: isEditingDisabled,
+        controller: _mobileController,
+        keyboardType: TextInputType.phone,
+      ),
+    );
+    add(
+      'website',
+      () => _buildCustomTextField(
+        context,
+        'Website',
+        userData['website']?.toString(),
+        HugeIcons.strokeRoundedWebDesign02,
+        disabled: isEditingDisabled,
+        controller: _websiteController,
+        keyboardType: TextInputType.url,
+      ),
+    );
+    add(
+      'function',
+      () => _buildCustomTextField(
+        context,
+        'Job Title',
+        userData['function']?.toString(),
+        HugeIcons.strokeRoundedWorkHistory,
+        disabled: isEditingDisabled,
+        controller: _functionController,
+      ),
+    );
+    add(
+      'company_id',
+      () => _buildCustomTextField(
+        context,
+        'Company',
+        userData['company_id'] is List && userData['company_id'].length > 1
+            ? (userData['company_id'][1]?.toString() ?? '')
+            : '',
+        HugeIcons.strokeRoundedBuilding05,
+        disabled: isEditingDisabled,
+        showNonEditableMessage: true,
+      ),
+    );
+    add(
+      'parent_id',
+      () => _buildCustomTextField(
+        context,
+        'Related Company',
+        (_relatedCompanyName ?? ''),
+        HugeIcons.strokeRoundedBuilding01,
+        disabled: isEditingDisabled,
+        onEdit: _isEditMode && !isEditingDisabled
+            ? _showRelatedCompanyPicker
+            : null,
+        showNonEditableMessage: false,
+      ),
+    );
+
+    // The Address row stands for six separate partner fields, so it earns its
+    // place as long as the server still defines at least one of them.
+    if (_availableAddressFields(provider).isNotEmpty) {
+      if (rows.isNotEmpty) rows.add(const SizedBox(height: 20));
+      rows.add(
+        _buildCustomTextField(
+          context,
+          'Address',
+          provider.formatAddress(userData),
+          HugeIcons.strokeRoundedLocation05,
+          onEdit: _isEditMode && !isEditingDisabled
+              ? _showEditAddressDialog
+              : null,
+          disabled: isEditingDisabled,
+        ),
+      );
+    }
+
+    return rows;
+  }
+
+  static const List<String> _addressFields = [
+    'street',
+    'street2',
+    'city',
+    'zip',
+    'state_id',
+    'country_id',
+  ];
+
+  List<String> _availableAddressFields(ProfileProvider provider) =>
+      _addressFields.where(provider.isProfileFieldAvailable).toList();
   Widget _buildCustomTextField(
     BuildContext context,
     String labelText,
@@ -975,9 +1211,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
         Text(
           labelText,
           style: TextStyle(
-            fontFamily: GoogleFonts.manrope(
-              fontWeight: FontWeight.w400,
-            ).fontFamily,
+            fontFamily: GoogleFonts.manrope().fontFamily,
             color: isDark ? Colors.white70 : const Color(0xff7F7F7F),
           ),
         ),
@@ -1045,9 +1279,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                 child: Text(
                   displayValue,
                   style: TextStyle(
-                    fontFamily: GoogleFonts.manrope(
-                      fontWeight: FontWeight.w600,
-                    ).fontFamily,
+                    fontFamily: GoogleFonts.manrope().fontFamily,
                     color: displayValue == 'Not set'
                         ? (isDark ? Colors.grey[500] : Colors.grey[500])
                         : (isDark ? Colors.white70 : const Color(0xff000000)),
@@ -1114,9 +1346,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                           validator: _getValidatorForField(labelText),
                           autovalidateMode: AutovalidateMode.onUserInteraction,
                           style: TextStyle(
-                            fontFamily: GoogleFonts.manrope(
-                              fontWeight: FontWeight.w600,
-                            ).fontFamily,
+                            fontFamily: GoogleFonts.manrope().fontFamily,
                             color: isDark
                                 ? Colors.white70
                                 : const Color(0xff000000),
@@ -1134,9 +1364,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                                 ? 'Enter $labelText'
                                 : null,
                             hintStyle: TextStyle(
-                              fontFamily: GoogleFonts.manrope(
-                                fontWeight: FontWeight.w600,
-                              ).fontFamily,
+                              fontFamily: GoogleFonts.manrope().fontFamily,
                               color: isDark
                                   ? Colors.grey[500]
                                   : Colors.grey[500],
@@ -1186,9 +1414,16 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
 
   String? Function(String?)? _getValidatorForField(String labelText) {
     switch (labelText.toLowerCase()) {
+      case 'full name':
+        // Odoo requires a name on a partner and a user alike. Without this the
+        // form validated cleanly and the blank name went to the server.
+        return (value) =>
+            (value ?? '').trim().isEmpty ? 'Full name is required' : null;
       case 'email':
         return (value) {
-          if (value == null || value.trim().isEmpty) return null;
+          if (value == null || value.trim().isEmpty) {
+            return 'Email is required';
+          }
           final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
           if (!emailRegex.hasMatch(value.trim())) {
             return 'Please enter a valid email address';
@@ -1226,11 +1461,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
           padding: const EdgeInsets.only(top: 4, left: 4),
           child: Text(
             errorMessage,
-            style: TextStyle(
-              color: Colors.red[400],
-              fontSize: 12,
-              fontWeight: FontWeight.w400,
-            ),
+            style: TextStyle(color: Colors.red[400], fontSize: 12),
           ),
         );
       },
@@ -1333,7 +1564,9 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                     bottom: 8,
                     right: 8,
                     child: InkWell(
-                      onTap: _showImageSourceActionSheet,
+                      onTap: _isSavingImage
+                          ? null
+                          : _showImageSourceActionSheet,
                       borderRadius: BorderRadius.circular(20),
                       child: Container(
                         width: 36,
@@ -1353,11 +1586,18 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                             ),
                           ],
                         ),
-                        child: const HugeIcon(
-                          icon: HugeIcons.strokeRoundedCamera02,
-                          color: Colors.white,
-                          size: 18,
-                        ),
+                        child: _isSavingImage
+                            ? Center(
+                                child: LoadingAnimationWidget.staggeredDotsWave(
+                                  color: Colors.white,
+                                  size: 18,
+                                ),
+                              )
+                            : const HugeIcon(
+                                icon: HugeIcons.strokeRoundedCamera02,
+                                color: Colors.white,
+                                size: 18,
+                              ),
                       ),
                     ),
                   ),
@@ -1374,7 +1614,6 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                   _normalizeForEdit(userData['name']),
                   style: TextStyle(
                     fontSize: _rs(context, 15),
-                    fontWeight: FontWeight.w400,
                     color: isDark ? Colors.grey[400] : Colors.grey[800],
                     letterSpacing: 0.1,
                   ),
@@ -1393,7 +1632,6 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    /// Allow editing while offline; provider will queue updates for sync
     final bool isEditingDisabled = false;
 
     /// Use class-level _rs(context, size) for responsive text
@@ -1425,39 +1663,6 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
             ),
           ),
           actions: [
-            /// Pending sync action (visible when there are queued updates)
-            Consumer<ProfileProvider>(
-              builder: (context, provider, _) {
-                if (!provider.hasPendingUpdates) return const SizedBox.shrink();
-                final enabled = provider.hasInternet;
-                return TextButton(
-                  onPressed: enabled
-                      ? () async {
-                          await provider.processPendingUpdates();
-                          if (mounted) {
-                            CustomSnackbar.showSuccess(
-                              context,
-                              'Synced pending changes',
-                            );
-                          }
-                        }
-                      : null,
-                  child: Text(
-                    'Sync',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.2,
-                      color: enabled
-                          ? (isDark
-                                ? Colors.white
-                                : Theme.of(context).primaryColor)
-                          : (isDark ? Colors.white24 : Colors.black26),
-                    ),
-                  ),
-                );
-              },
-            ),
             if (_isEditMode)
               Padding(
                 padding: const EdgeInsets.only(right: 8.0),
@@ -1467,7 +1672,6 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                     'Cancel',
                     style: TextStyle(
                       fontSize: 15,
-                      fontWeight: FontWeight.w500,
                       letterSpacing: 0.2,
                       color: isDark ? Colors.grey[400] : Colors.grey[600],
                     ),
@@ -1478,30 +1682,57 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
               padding: const EdgeInsets.only(right: 0.0),
               child: TextButton(
                 key: Key("button"),
-                onPressed: isEditingDisabled || _isSaving
+                onPressed: isEditingDisabled || _isSaving || _isSavingImage
                     ? null
                     : () {
                         if (_isEditMode) {
                           _saveAllChanges();
                         } else {
+                          // Editing starts from the latest saved values, and
+                          // from then on nothing refills the fields until the
+                          // edit is saved or cancelled.
+                          _updateControllers();
                           setState(() {
                             _isEditMode = true;
                           });
                         }
                       },
-                child: Text(
-                  _isEditMode ? 'Save' : 'Edit',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.2,
-                    color: _isEditMode
-                        ? (isDark ? Colors.white : Colors.black)
-                        : isDark
-                        ? Colors.white
-                        : Theme.of(context).primaryColor,
-                  ),
-                ),
+                child: _isSaving
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          LoadingAnimationWidget.staggeredDotsWave(
+                            color: isDark
+                                ? Colors.white
+                                : Theme.of(context).primaryColor,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 10),
+                          Text(
+                            'Saving...',
+                            style: TextStyle(
+                              fontSize: 15,
+                              letterSpacing: 0.2,
+                              fontWeight: FontWeight.bold,
+                              color: isDark
+                                  ? Colors.white
+                                  : Theme.of(context).primaryColor,
+                            ),
+                          ),
+                        ],
+                      )
+                    : Text(
+                        _isEditMode ? 'Save' : 'Edit',
+                        style: TextStyle(
+                          fontSize: 15,
+                          letterSpacing: 0.2,
+                          color: _isEditMode
+                              ? (isDark ? Colors.white : Colors.black)
+                              : isDark
+                              ? Colors.white
+                              : Theme.of(context).primaryColor,
+                        ),
+                      ),
               ),
             ),
           ],
@@ -1533,8 +1764,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                         ),
                         const SizedBox(height: 12),
                         OutlinedButton(
-                          onPressed: () =>
-                              provider.fetchUserProfile(forceRefresh: true),
+                          onPressed: () => provider.fetchUserProfile(),
                           child: const Text('Retry'),
                         ),
                       ],
@@ -1554,7 +1784,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
 
             final userData = provider.userData!;
             return RefreshIndicator(
-              onRefresh: () => provider.fetchUserProfile(forceRefresh: true),
+              onRefresh: () => provider.fetchUserProfile(),
               child: SingleChildScrollView(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
@@ -1587,7 +1817,7 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  'You are offline. Changes will be saved locally and auto-synced when you reconnect.',
+                                  'You are offline. Reconnect to save changes.',
                                   style: TextStyle(
                                     fontSize: 12.5,
                                     color: isDark
@@ -1616,106 +1846,14 @@ class _ProfileDetailScreenState extends State<ProfileDetailScreen> {
                             const SizedBox(height: 32),
                             const Text(
                               'Personal Information',
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                              ),
+                              style: TextStyle(fontSize: 18),
                             ),
                             const SizedBox(height: 20),
-                            _buildCustomTextField(
+                            ..._buildProfileRows(
                               context,
-                              'Full Name',
-                              userData['name']?.toString(),
-                              HugeIcons.strokeRoundedUserAccount,
-                              disabled: isEditingDisabled,
-                              controller: _nameController,
-                            ),
-                            const SizedBox(height: 16),
-                            _buildCustomTextField(
-                              context,
-                              'Email',
-                              (userData['email'] ?? userData['email'])
-                                  ?.toString(),
-                              HugeIcons.strokeRoundedMail01,
-                              disabled: isEditingDisabled,
-                              controller: _emailController,
-                              keyboardType: TextInputType.emailAddress,
-                              showNonEditableMessage: false,
-                            ),
-                            const SizedBox(height: 16),
-                            _buildCustomTextField(
-                              context,
-                              'Phone',
-                              userData['phone']?.toString(),
-                              HugeIcons.strokeRoundedCall02,
-                              disabled: isEditingDisabled,
-                              controller: _phoneController,
-                              keyboardType: TextInputType.phone,
-                            ),
-                            const SizedBox(height: 16),
-                            _buildCustomTextField(
-                              context,
-                              'Mobile',
-                              userData['mobile']?.toString(),
-                              HugeIcons.strokeRoundedSmartPhone01,
-                              disabled: isEditingDisabled,
-                              controller: _mobileController,
-                              keyboardType: TextInputType.phone,
-                            ),
-                            const SizedBox(height: 16),
-                            _buildCustomTextField(
-                              context,
-                              'Website',
-                              userData['website']?.toString(),
-                              HugeIcons.strokeRoundedWebDesign02,
-                              disabled: isEditingDisabled,
-                              controller: _websiteController,
-                              keyboardType: TextInputType.url,
-                            ),
-                            const SizedBox(height: 16),
-                            _buildCustomTextField(
-                              context,
-                              'Job Title',
-                              userData['function']?.toString(),
-                              HugeIcons.strokeRoundedWorkHistory,
-                              disabled: isEditingDisabled,
-                              controller: _functionController,
-                            ),
-                            const SizedBox(height: 16),
-                            _buildCustomTextField(
-                              context,
-                              'Company',
-                              userData['company_id'] is List &&
-                                      userData['company_id'].length > 1
-                                  ? (userData['company_id'][1]?.toString() ??
-                                        '')
-                                  : '',
-                              HugeIcons.strokeRoundedBuilding05,
-                              disabled: isEditingDisabled,
-                              showNonEditableMessage: true,
-                            ),
-                            const SizedBox(height: 16),
-                            _buildCustomTextField(
-                              context,
-                              'Related Company',
-                              (_relatedCompanyName ?? ''),
-                              HugeIcons.strokeRoundedBuilding01,
-                              disabled: isEditingDisabled,
-                              onEdit: _isEditMode && !isEditingDisabled
-                                  ? _showRelatedCompanyPicker
-                                  : null,
-                              showNonEditableMessage: false,
-                            ),
-                            const SizedBox(height: 20),
-                            _buildCustomTextField(
-                              context,
-                              'Address',
-                              provider.formatAddress(userData),
-                              HugeIcons.strokeRoundedLocation05,
-                              onEdit: _isEditMode && !isEditingDisabled
-                                  ? _showEditAddressDialog
-                                  : null,
-                              disabled: isEditingDisabled,
+                              provider,
+                              userData,
+                              isEditingDisabled,
                             ),
                             const SizedBox(height: 32),
                           ],

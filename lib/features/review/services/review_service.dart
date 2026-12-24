@@ -31,7 +31,10 @@ class ReviewService {
 
     /// 1. First Open Date
     if (!prefs.containsKey(_keyFirstOpenDate)) {
-      await prefs.setInt(_keyFirstOpenDate, DateTime.now().millisecondsSinceEpoch);
+      await prefs.setInt(
+        _keyFirstOpenDate,
+        DateTime.now().millisecondsSinceEpoch,
+      );
     }
 
     /// 2. Increment Open Count
@@ -49,7 +52,10 @@ class ReviewService {
     await prefs.setInt(_keyEventCount, currentEvents);
   }
 
-  Future<void> _checkAndRequestReview(SharedPreferences prefs, [BuildContext? context]) async {
+  Future<void> _checkAndRequestReview(
+    SharedPreferences prefs, [
+    BuildContext? context,
+  ]) async {
     if (_wasRequestedThisRun) return;
 
     if (prefs.getBool(_keyNeverAskAgain) ?? false) {
@@ -59,7 +65,9 @@ class ReviewService {
     /// Check if we are past the next allowed date
     int? nextAllowedEpoch = prefs.getInt(_keyNextAllowedDate);
     if (nextAllowedEpoch != null) {
-      final nextAllowedDate = DateTime.fromMillisecondsSinceEpoch(nextAllowedEpoch);
+      final nextAllowedDate = DateTime.fromMillisecondsSinceEpoch(
+        nextAllowedEpoch,
+      );
       if (DateTime.now().isBefore(nextAllowedDate)) {
         return;
       }
@@ -83,7 +91,9 @@ class ReviewService {
       /// Criteria 3: N days usage
       int? firstOpenEpoch = prefs.getInt(_keyFirstOpenDate);
       if (firstOpenEpoch != null) {
-        final firstOpenDate = DateTime.fromMillisecondsSinceEpoch(firstOpenEpoch);
+        final firstOpenDate = DateTime.fromMillisecondsSinceEpoch(
+          firstOpenEpoch,
+        );
         final diff = DateTime.now().difference(firstOpenDate).inDays;
         if (diff >= _thresholdDays) {
           shouldRequest = true;
@@ -98,17 +108,18 @@ class ReviewService {
         } else {
           /// If no context, we just wait or skip for now to avoid showing dialog on transition screen
         }
-      } else {
-      }
-    } else {
-    }
+      } else {}
+    } else {}
   }
 
   /// Postpone the review dialog by a specific duration
   Future<void> postponeReview(Duration duration) async {
     final prefs = await SharedPreferences.getInstance();
     final nextAllowedDate = DateTime.now().add(duration);
-    await prefs.setInt(_keyNextAllowedDate, nextAllowedDate.millisecondsSinceEpoch);
+    await prefs.setInt(
+      _keyNextAllowedDate,
+      nextAllowedDate.millisecondsSinceEpoch,
+    );
   }
 
   /// Track app open and show dialog if criteria met
@@ -150,8 +161,7 @@ class ReviewService {
   Future<void> openStoreListing() async {
     try {
       await _inAppReview.openStoreListing();
-    } catch (e) {
-    }
+    } catch (e) {}
   }
 
   /// Send email feedback for low ratings (1-3 stars)
@@ -159,25 +169,28 @@ class ReviewService {
     try {
       final Uri emailLaunchUri = Uri(
         scheme: 'mailto',
-        path: 'cybroplay@gmail.com', /// Updated support email
+        path: 'cybroplay@gmail.com',
+
+        /// Updated support email
         query: encodeQueryParameters(<String, String>{
           'subject': 'Feedback for Mobo Expense (${rating.toInt()} Stars)',
-          'body': 'Rating: ${rating.toInt()}/5\n\nComment:\n$comment\n\n---\nSent from Mobo Expense'
+          'body':
+              'Rating: ${rating.toInt()}/5\n\nComment:\n$comment\n\n---\nSent from Mobo Expense',
         }),
       );
 
       if (await canLaunchUrl(emailLaunchUri)) {
         await launchUrl(emailLaunchUri);
-      } else {
-      }
-    } catch (e) {
-    }
+      } else {}
+    } catch (e) {}
   }
 
   String? encodeQueryParameters(Map<String, String> params) {
     return params.entries
-        .map((MapEntry<String, String> e) =>
-    '${Uri.encodeComponent(e.key)}=${Uri.encodeComponent(e.value)}')
+        .map(
+          (MapEntry<String, String> e) =>
+              '${Uri.encodeComponent(e.key)}=${Uri.encodeComponent(e.value)}',
+        )
         .join('&');
   }
 
@@ -198,13 +211,13 @@ class ReviewService {
     if (firstOpenEpoch != null) {
       final firstOpenDate = DateTime.fromMillisecondsSinceEpoch(firstOpenEpoch);
       final daysSinceFirst = DateTime.now().difference(firstOpenDate).inDays;
-    } else {
-    }
+    } else {}
 
     if (nextAllowedEpoch != null) {
-      final nextAllowedDate = DateTime.fromMillisecondsSinceEpoch(nextAllowedEpoch);
-    } else {
-    }
+      final nextAllowedDate = DateTime.fromMillisecondsSinceEpoch(
+        nextAllowedEpoch,
+      );
+    } else {}
   }
 
   /// Reset all review tracking data (useful for testing)

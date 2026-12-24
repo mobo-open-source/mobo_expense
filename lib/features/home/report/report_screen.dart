@@ -3,6 +3,7 @@ import 'package:mobo_expenses/provider/expense_provider.dart';
 import 'package:provider/provider.dart';
 import '../../../core/constants/constants.dart';
 import '../../../core/utils/snackbar.dart';
+import '../../../core/utils/odoo_version.dart';
 import '../../../provider/common_provider.dart';
 import '../../../provider/user_provider.dart';
 import 'category_screen.dart';
@@ -50,17 +51,21 @@ class _ReportScreenState extends State<ReportScreen> {
         if (userProvider.isAdmin) {
           await commonProvider.getCompanyMonthlyExpense();
           await commonProvider.getCompanyWiseCategories();
-          if (version.contains('19')) await commonProvider.getCompanyWiseDepartment();
+          if (OdooVersion.isAtLeast(version, 19)) {
+            await commonProvider.getCompanyWiseDepartment();
+          }
           await commonProvider.getCompanyEmployees();
         }
       }
     } catch (e) {
       showSnackBar(context, "Error occurred fetching report");
     } finally {
-      Provider.of<CommonProvider>(
+      final commonProvider = Provider.of<CommonProvider>(
         context,
         listen: false,
-      ).changingLoading(false);
+      );
+      commonProvider.markReportsLoaded();
+      commonProvider.changingLoading(false);
     }
   }
 
@@ -83,7 +88,7 @@ class _ReportScreenState extends State<ReportScreen> {
             "Reimbursement",
             "Company",
             "All category",
-            if (odooVersion.contains('19')) "Department",
+            if (OdooVersion.isAtLeast(odooVersion, 19)) "Department",
             "Employees",
           ]
         : ["Monthly Report", "Category", "Reimbursement"];
@@ -98,7 +103,7 @@ class _ReportScreenState extends State<ReportScreen> {
               categoryReport: commonProvider.companyCategoryReportList,
             ),
 
-            if (odooVersion.contains('19'))
+            if (OdooVersion.isAtLeast(odooVersion, 19))
               CompanyDepartment(
                 companyDepartment: commonProvider.companyDepartmentList,
               ),
@@ -137,12 +142,20 @@ class _ReportScreenState extends State<ReportScreen> {
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 13),
                       decoration: BoxDecoration(
+                        // Dark mode follows mobo Billing's filter pills: brand
+                        // fill when on, dark grey when off. A black active tab
+                        // vanished into the dark page, and white inactive ones
+                        // glared.
                         color: isSelected
-                            ? Colors.black
-                            : (isDark ? Colors.white : Colors.white),
+                            ? (isDark ? MoboColor.redColor : Colors.black)
+                            : (isDark ? Colors.grey[800] : Colors.white),
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
-                          color: isDark ? Colors.white24 : Colors.grey.shade300,
+                          color: isDark
+                              ? (isSelected
+                                    ? MoboColor.redColor
+                                    : Colors.grey[800]!)
+                              : Colors.grey.shade300,
                           width: 1,
                         ),
                       ),
@@ -152,7 +165,9 @@ class _ReportScreenState extends State<ReportScreen> {
                           style: TextStyle(
                             color: isSelected
                                 ? Colors.white
-                                : (isDark ? Colors.grey : Colors.grey.shade600),
+                                : (isDark
+                                      ? Colors.white
+                                      : Colors.grey.shade600),
                             fontWeight: isSelected
                                 ? FontWeight.w700
                                 : FontWeight.w500,

@@ -33,6 +33,7 @@ void main() {
       () => expenseProvider.gettingSearchedExpense(
         any(),
         admin: any(named: 'admin'),
+        filter: any(named: 'filter'),
         reset: any(named: 'reset'),
       ),
     ).thenAnswer((_) async {});
@@ -93,7 +94,7 @@ void main() {
         ),
       ];
       when(() => expenseProvider.loadedExpense).thenReturn(fakeExpenses);
-    when(() => expenseProvider.expenses).thenReturn(fakeExpenses);
+      when(() => expenseProvider.expenses).thenReturn(fakeExpenses);
 
       await tester.pumpWidget(
         wrapWithProviders(
@@ -126,7 +127,9 @@ void main() {
     when(
       () => expenseProvider.gettingInvoice(any(), any()),
     ).thenAnswer((_) async {});
-    when(() => expenseProvider.paySlip).thenReturn({'name': 'Test Slip', 'state': 'paid', 'amount': 150.0});
+    when(
+      () => expenseProvider.paySlip,
+    ).thenReturn({'name': 'Test Slip', 'state': 'paid', 'amount': 150.0});
 
     await tester.pumpWidget(
       wrapWithProviders(

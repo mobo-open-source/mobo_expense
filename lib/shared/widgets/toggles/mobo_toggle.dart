@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart';
 import '../../../core/theme/app_theme.dart';
+import 'package:flutter/material.dart';
 
 class MoboToggle extends StatelessWidget {
   final bool value;
@@ -20,22 +20,19 @@ class MoboToggle extends StatelessWidget {
           duration: const Duration(milliseconds: 250),
           curve: Curves.easeInOut,
           width: 56,
-          height: 32,
+          height: 30,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(15),
             color: value
                 ? AppTheme.primaryColor
-                : (isDark
-                      ? Colors.transparent
-                      : AppTheme.primaryColor.withOpacity(0.06)),
-            border: Border.all(
-              color: value
-                  ? AppTheme.primaryColor
-                  : (isDark
-                        ? Colors.grey[400]!
-                        : AppTheme.primaryColor.withOpacity(1)),
-              width: 2,
-            ),
+                : (isDark ? Colors.transparent : Colors.white),
+            // Off in dark mode: the mobo CRM's grey outline, not the brand red.
+            border: value
+                ? null
+                : Border.all(
+                    color: isDark ? Colors.grey[400]! : AppTheme.primaryColor,
+                    width: 1.5,
+                  ),
           ),
           child: AnimatedAlign(
             duration: const Duration(milliseconds: 250),
@@ -46,13 +43,13 @@ class MoboToggle extends StatelessWidget {
               curve: Curves.easeInOut,
               width: 24,
               height: 24,
-              margin: const EdgeInsets.all(3),
+              margin: const EdgeInsets.all(2),
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: value ? Colors.white : AppTheme.primaryColor,
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withOpacity(0.15),
+                    color: Colors.black.withValues(alpha: 0.15),
                     blurRadius: 4,
                     offset: const Offset(0, 2),
                   ),

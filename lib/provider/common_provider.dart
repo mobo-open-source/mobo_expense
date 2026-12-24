@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:mobo_expenses/features/home/expense/helper/expense_search_catalog.dart';
 import 'package:mobo_expenses/model/categories_full.dart';
 import 'package:mobo_expenses/model/employee.dart';
 import 'package:mobo_expenses/model/expenseCategory.dart';
@@ -13,6 +14,7 @@ import 'package:mobo_expenses/services/user_services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/services/odoo_session_manager.dart';
+import '../core/utils/amount.dart';
 
 class CommonProvider extends ChangeNotifier {
   final CommonServices commonServices;
@@ -30,6 +32,27 @@ class CommonProvider extends ChangeNotifier {
   final tax = TextEditingController();
   final note = TextEditingController();
   List<ExpenseCategory> categoryList = [];
+
+  /// See [ExpenseProvider.hasLoadedExpenses] — same guard against the empty
+  /// state rendering before the first fetch has finished.
+  bool _hasLoadedCategories = false;
+  bool get hasLoadedCategories => _hasLoadedCategories;
+
+  bool _hasLoadedReports = false;
+
+  /// Report screens guard on this rather than [isLoading]: the report batch is
+  /// kicked off from a post-frame callback, so on the first frame `isLoading`
+  /// is still false while every report list is empty — which rendered "No data
+  /// found" for a moment before the skeleton appeared.
+  bool get reportsLoading => isLoading || !_hasLoadedReports;
+
+  /// Called once the report batch has finished, successfully or not.
+  void markReportsLoaded() {
+    if (_hasLoadedReports) return;
+    _hasLoadedReports = true;
+    notifyListeners();
+  }
+
   ExpenseCategory? selectedCategory;
   bool isShow = false;
   bool categoryShow = false;
@@ -57,15 +80,18 @@ class CommonProvider extends ChangeNotifier {
 
   @override
   void dispose() {
-    /// TODO: implement dispose
-    super.dispose();
+    // `tax` was disposed twice here, which throws "A TextEditingController was
+    // used after being disposed" the moment this provider is torn down — on
+    // logout, where the whole provider tree is rebuilt. `super.dispose()` also
+    // ran first; ChangeNotifier's has to come last, after its members are
+    // released.
     dateController.dispose();
     tax.dispose();
     paidBy.dispose();
     employeeController.dispose();
     note.dispose();
-    tax.dispose();
     company.dispose();
+    super.dispose();
   }
 
   Set<ExpenseCategory> selectedCategoryList = {};
@@ -82,9 +108,16 @@ class CommonProvider extends ChangeNotifier {
     required String amount,
     required String date,
   }) {
-    return title.isNotEmpty &&
-        amount.isNotEmpty &&
-        date.isNotEmpty &&
+    // Everything the form marks required, and in a state the server will
+    // take: a description that isn't just spaces, and an amount that parses
+    // and is above zero (`submitExpense` refuses anything else). "abc" or "0"
+    // used to light the button up and then fail on tap.
+    final parsedAmount = parseAmount(amount);
+
+    return title.trim().isNotEmpty &&
+        parsedAmount != null &&
+        parsedAmount > 0 &&
+        date.trim().isNotEmpty &&
         selctedEmployee != null &&
         selectedCategory != null;
   }
@@ -133,6 +166,135 @@ class CommonProvider extends ChangeNotifier {
   }
 
   ///get filtered category
+
+  // ---------------------------------------------------------------------
+  // Search panel state — Odoo's own filters and group-by
+  // ---------------------------------------------------------------------
+
+  /// Odoo filter names (`hr_expense_view_search`) the user has ticked.
+  Set<String> selectedFilterIds = {};
+
+  /// The range's end is [toDateController], declared above. Odoo's "Expense
+  /// Date" filter is a range, so the panel sends `>=` and `<=` rather than the
+  /// single-day match the app used to.
+
+  /// How many distinct things are narrowing the list, for the badge on the
+  /// list screen: Odoo's filters plus each end of the date range.
+  int get activeFilterCount =>
+      selectedFilterIds.length +
+      (fromDateController.text.trim().isEmpty ? 0 : 1) +
+      (toDateController.text.trim().isEmpty ? 0 : 1);
+
+  /// Drops the cached report aggregates.
+  ///
+  /// The report tabs fetch only when their list is empty, so emptying them is
+  /// what makes the next visit re-read from the server. Called whenever an
+  /// expense changes: every figure on those tabs is a `read_group` over
+  /// expenses, and none of them was being refreshed after an edit.
+  void invalidateReports() {
+    monthlyExpenseList = [];
+    paidExpenseList = [];
+    categoryReportList = [];
+    companyMonthlyExpense = [];
+    companyCategoryReportList = [];
+    companyDepartmentList = [];
+    employeesReportLis = [];
+    notifyListeners();
+  }
+
+  /// Ticks the filters Odoo would tick when the Expenses menu opens.
+  ///
+  /// Called once per account, on the list's first load, and only while the
+  /// user has not chosen anything themselves — reapplying it after that would
+  /// undo a deliberate "show me everyone's".
+  void seedDefaultFilters({required int? odooMajor, required bool isAdmin}) {
+    if (_defaultsSeeded) return;
+    _defaultsSeeded = true;
+    selectedFilterIds = ExpenseSearchCatalog.defaultFilterIds(
+      odooMajor: odooMajor,
+      isAdmin: isAdmin,
+    ).toSet();
+  }
+
+  bool _defaultsSeeded = false;
+
+  void toggleFilter(String id) {
+    if (!selectedFilterIds.remove(id)) selectedFilterIds.add(id);
+    notifyListeners();
+  }
+
+  void clearSearchPanel() {
+    selectedFilterIds = {};
+    fromDateController.text = '';
+    toDateController.text = '';
+    domain = [];
+    // Deliberately left seeded: clearing means "show me everything", so the
+    // default must not creep back on the next load.
+    _defaultsSeeded = true;
+    notifyListeners();
+  }
+
+  /// Builds the domain from everything the panel holds and loads the list.
+  ///
+  /// The composition itself lives in [ExpenseSearchCatalog], which follows
+  /// Odoo's rule that filters in one separator group are OR-ed and the groups
+  /// are AND-ed.
+  ///
+  /// [isAdmin] is the role, which decides which filters exist at all;
+  /// [showAll] is the administrator's My/All toggle, which decides whether the
+  /// query is scoped to the viewer's own expenses.
+  Future<void> applyFilters(
+    BuildContext context, {
+    required int? odooMajor,
+    required bool isApprover,
+    required bool isAdmin,
+    required bool showAll,
+  }) async {
+    // "My Expenses" and "My Team" are written against the logged-in user, so
+    // the domain needs the uid; a session that cannot be read leaves it zero,
+    // which simply matches nothing rather than matching everyone.
+    final session = await OdooSessionManager.getCurrentSession();
+    final uid = session?.userId ?? 0;
+
+    domain = ExpenseSearchCatalog.buildDomain(
+      selectedFilterIds: selectedFilterIds,
+      uid: uid,
+      odooMajor: odooMajor,
+      isApprover: isApprover,
+      isAdmin: isAdmin,
+      dateFrom: _isoDate(fromDateController.text),
+      dateTo: _isoDate(toDateController.text),
+    );
+
+    notifyListeners();
+
+    // [showAll] — not the role — is what decides whether the query is scoped
+    // to this user's own expenses: an administrator on the "My" toggle wants
+    // their own list too, and a plain user can never pass anything else.
+    final expenseProvider = context.read<ExpenseProvider>();
+    if (expenseProvider.isGrouped) {
+      await expenseProvider.loadGroups(filter: domain, admin: showAll);
+    } else {
+      await expenseProvider.loadExpenses(
+        filter: domain,
+        admin: showAll,
+        reset: true,
+      );
+    }
+  }
+
+  /// `d-M-yyyy` as typed into the pickers, as the `yyyy-MM-dd` Odoo expects.
+  static String? _isoDate(String value) {
+    final text = value.trim();
+    if (text.isEmpty) return null;
+    try {
+      return DateFormat(
+        'yyyy-MM-dd',
+      ).format(DateFormat('d-M-yyyy').parse(text));
+    } catch (_) {
+      return null;
+    }
+  }
 
   getFilteredItems(
     Set<ExpenseCategory> filterCategory,
@@ -206,9 +368,17 @@ class CommonProvider extends ChangeNotifier {
     discriptionController.text = expense.name;
     dateController.text = expense.date;
 
-    selectedCategory = categoryList.firstWhere(
-      (cat) => cat.id == expense.productId[0],
-    );
+    // Odoo 20 lets a draft exist without a product (a receipt attached from
+    // Odoo's own UI), in which case the user picks one rather than the edit
+    // screen failing to open.
+    // A product that is not in the loaded category list (archived, or not
+    // expensable any more) is treated like none: `firstWhere` threw here and
+    // the edit screen never opened.
+    selectedCategory = expense.productId.isEmpty
+        ? null
+        : categoryList
+              .where((cat) => cat.id == expense.productId[0])
+              .firstOrNull;
 
     priceController.text = expense.totalAmount.toString();
 
@@ -236,7 +406,7 @@ class CommonProvider extends ChangeNotifier {
       employeeList = await commonServices.getSearchEmployee(typed: value);
 
       notifyListeners();
-    } catch (e) {
+    } catch (_) {
     } finally {
       isLoading = false;
       notifyListeners();
@@ -252,7 +422,7 @@ class CommonProvider extends ChangeNotifier {
     }
   }
 
-  getSelectedCategory(ExpenseCategory category) {
+  getSelectedCategory(ExpenseCategory? category) {
     selectedCategory = category;
     notifyListeners();
   }
@@ -286,17 +456,10 @@ class CommonProvider extends ChangeNotifier {
   }
 
   initialTax(List<dynamic> selectedTaxId) {
-    final List<TaxModel> taxList = [];
-
-    for (final id in selectedTaxId) {
-      final tax = totalTax.firstWhere((t) => t.id == id);
-
-      if (tax != null) {
-        taxList.add(tax);
-      }
-    }
-
-    selectedTax = taxList;
+    // Taxes the company list doesn't hold (another company's, or archived)
+    // are skipped: `firstWhere` threw on the first of them, which abandoned
+    // the rest of the edit screen's setup with the taxes left empty.
+    selectedTax = totalTax.where((t) => selectedTaxId.contains(t.id)).toList();
     notifyListeners();
   }
 
@@ -337,11 +500,9 @@ class CommonProvider extends ChangeNotifier {
 
   ///  fetch tax amount
   gettingTaxAmount(List<TaxModel> taxId, String amount) async {
-    double amountInDouble = 0.0;
-
-    if (amount.isNotEmpty) {
-      amountInDouble = double.parse(amount);
-    }
+    // Unparseable text ("abc", a lone "-") is an amount of zero, not an error
+    // thrown into an unawaited call from a text field's onChanged.
+    final amountInDouble = parseAmount(amount) ?? 0.0;
 
     try {
       taxAmount = 0.0;
@@ -433,12 +594,23 @@ class CommonProvider extends ChangeNotifier {
       final userId = client!.sessionId?.userId;
 
       paidExpenseList = [];
+      final session = await OdooSessionManager.getCurrentSession();
+
       final groupDomain = [
         ['employee_id.user_id', '=', userId],
-        ['state', '=', 'paid'],
+        [
+          'state',
+          'in',
+          ExpenseSearchCatalog.paidStates(session?.odooMajorVersion),
+        ],
+        // Only expenses the employee paid out of pocket are reimbursed;
+        // company-paid ones ("Company") must not count toward the total.
+        ['payment_mode', '=', 'own_account'],
       ];
-      final fields = ['total_amount', 'employee_id'];
-      final groupBy = ['date:month', 'employee_id'];
+      final fields = ['total_amount'];
+      // Grouped by month alone: `read_group` is lazy by default, so a second
+      // groupby was never applied, and the report only ever plots the month.
+      final groupBy = ['date:month'];
 
       final result = await commonServices.readGroupCommon(
         domain: groupDomain,
@@ -466,7 +638,7 @@ class CommonProvider extends ChangeNotifier {
         ['employee_id.user_id', '=', userId],
       ];
 
-      final fields = ['total_amount', 'date'];
+      final fields = ['total_amount'];
       final groupBy = ['date:month'];
 
       final result = await commonServices.readGroupCommon(
@@ -499,12 +671,62 @@ class CommonProvider extends ChangeNotifier {
         fields: fields,
         groupBy: groupBy,
       );
-      employeesReportLis = result as List;
+      employeesReportLis = await _withEmployeeNames(result as List);
 
       notifyListeners();
     } catch (e) {
       rethrow;
     }
+  }
+
+  /// Gives every group row a proper `[id, name]` employee.
+  ///
+  /// The group key alone can come back as a bare number that is not reliably
+  /// the employee's id, so the name is taken from the group's own expenses
+  /// (via the row's `__domain`) — the same many2one the Expense list shows.
+  /// Rows that resolve to the same employee are merged.
+  Future<List> _withEmployeeNames(List rows) async {
+    final merged = <String, Map<String, dynamic>>{};
+    final order = <String>[];
+
+    for (final r in rows) {
+      final row = Map<String, dynamic>.from(r as Map);
+      final v = row['employee_id'];
+      List? employee = (v is List && v.length >= 2) ? v : null;
+
+      if (employee == null && v != false && v != null) {
+        try {
+          final res = await OdooSessionManager.callKwWithCompany({
+            'model': 'hr.expense',
+            'method': 'search_read',
+            'args': [row['__domain'] is List ? row['__domain'] : []],
+            'kwargs': {
+              'fields': ['employee_id'],
+              'limit': 1,
+            },
+          });
+          if (res is List && res.isNotEmpty) {
+            final e = res.first['employee_id'];
+            if (e is List && e.length >= 2) employee = e;
+          }
+        } catch (_) {}
+      }
+
+      employee ??= (v == false || v == null) ? null : [v, 'Employee $v'];
+      row['employee_id'] = employee ?? false;
+
+      final key = employee == null ? 'none' : '${employee[0]}';
+      final existing = merged[key];
+      if (existing == null) {
+        merged[key] = row;
+        order.add(key);
+      } else {
+        existing['total_amount'] =
+            ((existing['total_amount'] as num?) ?? 0) +
+            ((row['total_amount'] as num?) ?? 0);
+      }
+    }
+    return [for (final k in order) merged[k]!];
   }
 
   ///  fetch company wise department report
@@ -560,7 +782,9 @@ class CommonProvider extends ChangeNotifier {
       final groupDomain = [];
 
       final fields = ['total_amount'];
-      final groupBy = ['date:month', 'employee_id'];
+      // As above: the extra groupby was silently ignored by lazy read_group,
+      // and the company report plots months.
+      final groupBy = ['date:month'];
       final result = await commonServices.readGroupCommon(
         domain: groupDomain,
         fields: fields,
@@ -608,7 +832,7 @@ class CommonProvider extends ChangeNotifier {
   ///pagination
 
   int currentPage = 1;
-  final int pageSize = 40;
+  final int pageSize = 20;
   int totalRecords = 0;
 
   int get startCount =>
@@ -650,6 +874,7 @@ class CommonProvider extends ChangeNotifier {
       totalRecords = await commonServices.getCategoryCount();
     } catch (e) {
     } finally {
+      _hasLoadedCategories = true;
       isLoading = false;
       notifyListeners();
     }
@@ -715,6 +940,10 @@ class CommonProvider extends ChangeNotifier {
     /// Clear filters
     domain.clear();
     selectedIds.clear();
+    // Odoo's own filters go too: they are the ones the search panel shows as
+    // ticked, and leaving them behind meant a new account opened the panel
+    // with the previous account's selection already applied.
+    selectedFilterIds = {};
 
     /// Pagination reset
     currentPage = 1;

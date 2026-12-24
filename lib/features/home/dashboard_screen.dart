@@ -1,5 +1,3 @@
-
-import 'package:card_loading/card_loading.dart';
 import 'package:flutter/material.dart';
 import 'package:hugeicons/hugeicons.dart';
 import 'package:mobo_expenses/provider/common_provider.dart';
@@ -14,6 +12,7 @@ import '../../core/widgets/business_card.dart';
 import '../../shared/widgets/snackbars/custom_snackbar.dart';
 import '../profile/providers/profile_provider.dart';
 import '../review/services/review_service.dart';
+import 'package:mobo_expenses/shared/widgets/loaders/dashboard_skeleton.dart';
 
 class DashboardScreen extends StatefulWidget {
   final bool istest;
@@ -45,64 +44,45 @@ class _DashboardScreenState extends State<DashboardScreen> {
         return;
       }
       expense.setInitialLoading(true);
-      await user.getUserDetails(context);
-      await expense.getOdooVersion();
+      await expense.getOdooVersion(); // local, no request
 
-      await expense.getExpenses(context, user.isAdmin);
-      await common.getCompanyWiseCategories();
-      await expense.gettingPurchaseJournal();
-      await common.getAllCategory(reset: true);
-      await common.getFullTax();
+      // Only what the dashboard itself shows holds the skeleton up, and the
+      // two independent requests run together. Everything used to be awaited
+      // one after another here, including data no dashboard card reads.
+      await Future.wait<dynamic>([
+        user.getUserDetails(context) as Future<dynamic>,
+        expense.getExpenses(context, user.isAdmin) as Future<dynamic>,
+      ]);
     } catch (e) {
-      CustomSnackbar.showError(context, e.toString());
+      if (mounted) CustomSnackbar.showError(context, e.toString());
     } finally {
       expense.setInitialLoading(false);
       expense.markInitialLoaded();
     }
+
+    _preloadSecondaryData(expense, common, user.isAdmin);
   }
 
-  ///dashboard skeleton
-  Widget dashboardSkeleton() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        CardLoading(height: 110, borderRadius: BorderRadius.circular(12)),
-        const SizedBox(height: 20),
+  /// Warms data used by other screens (categories, taxes, journals, the
+  /// company category report) after the dashboard is visible. Each of those
+  /// screens also loads what it needs itself, so a failure here is not shown;
+  /// it is only a head start.
+  void _preloadSecondaryData(
+    ExpenseProvider expense,
+    CommonProvider common,
+    bool isAdmin,
+  ) {
+    Future<void> quietly(Future<void> Function() load) async {
+      try {
+        await load();
+      } catch (_) {}
+    }
 
-        SizedBox(
-          height: 160,
-          child: ListView.builder(
-            scrollDirection: Axis.horizontal,
-            itemCount: 4,
-            itemBuilder: (_, i) => CardLoading(
-              width: 250,
-              height: 150,
-              margin: const EdgeInsets.only(right: 12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-          ),
-        ),
-
-        const SizedBox(height: 20),
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            crossAxisSpacing: 16,
-            mainAxisSpacing: 16,
-            childAspectRatio: 1.2,
-          ),
-          itemCount: 4,
-          itemBuilder: (_, __) =>
-              CardLoading(height: 120, borderRadius: BorderRadius.circular(12)),
-        ),
-
-        const SizedBox(height: 20),
-
-        CardLoading(height: 220, borderRadius: BorderRadius.circular(12)),
-      ],
-    );
+    quietly(() async => common.getAllCategory(reset: true));
+    quietly(() async => common.getFullTax());
+    quietly(() async => expense.gettingPurchaseJournal());
+    // Company-wide figures are an administrator's report only.
+    if (isAdmin) quietly(() async => common.getCompanyWiseCategories());
   }
 
   @override
@@ -122,7 +102,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 physics: const AlwaysScrollableScrollPhysics(),
                 child: Padding(
                   padding: MoboPadding.pagePadding,
-                  child: dashboardSkeleton(),
+                  child: const DashboardSkeleton(),
                 ),
               ),
             );
@@ -140,10 +120,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     expense.isInitialLoading
-                        ? CardLoading(
-                            height: 100,
-                            borderRadius: BorderRadius.circular(10),
-                          )
+                        ? const DashboardBannerSkeleton()
                         : Container(
                             width: double.infinity,
                             decoration: BoxDecoration(
@@ -240,44 +217,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             ),
                           ),
 
-                    SizedBox(height: 20),
+                    const SizedBox(height: 24),
 
                     userProvider.isLoading
-                        ? Column(
+                        ? const Column(
                             children: [
-                              SizedBox(
-                                height: 160,
-                                child: ListView.builder(
-                                  shrinkWrap: true,
-                                  scrollDirection: Axis.horizontal,
-                                  itemCount: 5,
-                                  itemBuilder: (context, index) => CardLoading(
-                                    width: 250,
-                                    height: 150,
-                                    margin: EdgeInsets.only(right: 10),
-                                    borderRadius: BorderRadius.all(
-                                      Radius.circular(10),
-                                    ),
-                                  ),
-                                ),
-                              ),
+                              AnalyticStripSkeleton(),
                               SizedBox(height: 10),
-                              GridView.builder(
-                                shrinkWrap: true,
-                                physics: NeverScrollableScrollPhysics(),
-                                gridDelegate:
-                                    SliverGridDelegateWithFixedCrossAxisCount(
-                                      crossAxisCount: 2,
-                                      mainAxisSpacing: 20,
-                                      crossAxisSpacing: 20,
-                                      childAspectRatio: 1.2,
-                                    ),
-                                itemCount: 4,
-                                itemBuilder: (context, index) => CardLoading(
-                                  height: 100,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                              ),
+                              StatCardGridSkeleton(),
                             ],
                           )
                         : userProvider.user == null
@@ -308,60 +255,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                           : Colors.black,
                                     ),
                               ),
-                              SizedBox(height: 20),
+                              const SizedBox(height: 16),
 
                               userProvider.isLoading || expense.isLoading
                                   ? userProvider.isAdmin
-                                        ? SizedBox(
-                                            height: 160,
-                                            child: ListView.builder(
-                                              shrinkWrap: true,
-                                              scrollDirection: Axis.horizontal,
-                                              itemCount: 5,
-                                              itemBuilder: (context, index) =>
-                                                  CardLoading(
-                                                    width: 250,
-                                                    height: 150,
-                                                    margin: EdgeInsets.only(
-                                                      right: 10,
-                                                    ),
-                                                    borderRadius:
-                                                        BorderRadius.all(
-                                                          Radius.circular(10),
-                                                        ),
-                                                  ),
-                                            ),
-                                          )
-                                        : GridView.builder(
-                                            shrinkWrap: true,
-                                            physics:
-                                                NeverScrollableScrollPhysics(),
-                                            gridDelegate:
-                                                SliverGridDelegateWithFixedCrossAxisCount(
-                                                  crossAxisCount: 2,
-                                                  mainAxisSpacing: 20,
-                                                  crossAxisSpacing: 20,
-                                                  childAspectRatio: 1.2,
-                                                ),
-                                            itemCount: 4,
-                                            itemBuilder: (context, index) =>
-                                                CardLoading(
-                                                  height: 100,
-                                                  borderRadius:
-                                                      BorderRadius.circular(10),
-                                                ),
-                                          )
+                                        ? const AnalyticStripSkeleton()
+                                        : const StatCardGridSkeleton()
                                   : userProvider.isAdmin == false
                                   ? GridView(
                                       shrinkWrap: true,
                                       physics: NeverScrollableScrollPhysics(),
-                                      gridDelegate:
-                                          SliverGridDelegateWithFixedCrossAxisCount(
-                                            crossAxisCount: 2,
-                                            mainAxisSpacing: 16,
-                                            crossAxisSpacing: 16,
-                                            childAspectRatio: 1.1,
-                                          ),
+                                      gridDelegate: statCardGridDelegate(
+                                        context,
+                                      ),
                                       children: [
                                         businessCardWidget(
                                           context: context,
@@ -419,6 +325,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                             color: Colors.yellow.shade800,
                                           ),
                                           bgColor: Colors.yellow.shade100,
+                                          isCurrency: false,
                                         ),
                                         businessCardWidget(
                                           context: context,
@@ -432,6 +339,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                             color: Colors.green.shade800,
                                           ),
                                           bgColor: Colors.green.shade100,
+                                          isCurrency: false,
                                         ),
                                         businessCardWidget(
                                           context: context,
@@ -446,6 +354,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                             color: Colors.red.shade800,
                                           ),
                                           bgColor: Colors.red.shade100,
+                                          isCurrency: false,
                                         ),
                                         businessCardWidget(
                                           context: context,
@@ -460,6 +369,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                             color: Colors.blue.shade800,
                                           ),
                                           bgColor: Colors.blue.shade100,
+                                          isCurrency: false,
                                         ),
                                         businessCardWidget(
                                           context: context,
@@ -474,11 +384,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                             color: Colors.blue.shade800,
                                           ),
                                           bgColor: Colors.blue.shade100,
+                                          isCurrency: false,
                                         ),
                                       ],
                                     )
                                   : SizedBox(
-                                      height: 165,
+                                      height: 153,
 
                                       child: ListView(
                                         shrinkWrap: true,
@@ -561,7 +472,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                         ],
                                       ),
                                     ),
-                              SizedBox(height: 15),
+                              const SizedBox(height: 20),
                               expense.companyExpense.isNotEmpty
                                   ? Column(
                                       crossAxisAlignment:
@@ -576,43 +487,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                                 color: isDark
                                                     ? Colors.white
                                                     : Colors.black,
-                                                fontWeight: FontWeight.w800,
+                                                fontWeight: FontWeight.bold,
                                                 fontSize: 18,
                                               ),
                                         ),
-                                        SizedBox(height: 20),
+                                        const SizedBox(height: 12),
                                         expense.isLoading
-                                            ? GridView.builder(
-                                                shrinkWrap: true,
-                                                physics:
-                                                    NeverScrollableScrollPhysics(),
-                                                gridDelegate:
-                                                    SliverGridDelegateWithFixedCrossAxisCount(
-                                                      crossAxisCount: 2,
-                                                      mainAxisSpacing: 20,
-                                                      crossAxisSpacing: 20,
-                                                      childAspectRatio: 1.2,
-                                                    ),
-                                                itemCount: 4,
-                                                itemBuilder: (context, index) =>
-                                                    CardLoading(
-                                                      height: 100,
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                            10,
-                                                          ),
-                                                    ),
-                                              )
+                                            ? const StatCardGridSkeleton()
                                             : GridView(
                                                 shrinkWrap: true,
                                                 physics:
                                                     NeverScrollableScrollPhysics(),
                                                 gridDelegate:
-                                                    SliverGridDelegateWithFixedCrossAxisCount(
-                                                      crossAxisCount: 2,
-                                                      mainAxisSpacing: 16,
-                                                      crossAxisSpacing: 16,
-                                                      childAspectRatio: 1.1,
+                                                    statCardGridDelegate(
+                                                      context,
                                                     ),
                                                 children: [
                                                   businessCardWidget(
@@ -649,6 +537,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                                     ),
                                                     bgColor:
                                                         Colors.red.shade100,
+                                                    isCurrency: false,
                                                   ),
                                                   businessCardWidget(
                                                     context: context,
@@ -666,6 +555,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                                     ),
                                                     bgColor:
                                                         Colors.blue.shade100,
+                                                    isCurrency: false,
                                                   ),
 
                                                   businessCardWidget(
@@ -684,11 +574,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                                     ),
                                                     bgColor:
                                                         Colors.green.shade100,
+                                                    isCurrency: false,
                                                   ),
                                                 ],
                                               ),
 
-                                        SizedBox(height: 20),
+                                        const SizedBox(height: 24),
                                         Text(
                                           "Analytics & Insights",
                                           style: Theme.of(context)
@@ -702,13 +593,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                                 fontSize: 18,
                                               ),
                                         ),
-                                        SizedBox(height: 20),
+                                        const SizedBox(height: 16),
 
                                         barChartCard(
                                           expense.departmentExpense,
                                           context,
                                         ),
-                                        SizedBox(height: 15),
                                       ],
                                     )
                                   : userProvider.isAdmin
@@ -725,43 +615,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                                 color: isDark
                                                     ? Colors.white
                                                     : Colors.black,
-                                                fontWeight: FontWeight.w800,
+                                                fontWeight: FontWeight.bold,
                                                 fontSize: 18,
                                               ),
                                         ),
-                                        SizedBox(height: 20),
+                                        const SizedBox(height: 12),
                                         expense.isLoading
-                                            ? GridView.builder(
-                                                shrinkWrap: true,
-                                                physics:
-                                                    NeverScrollableScrollPhysics(),
-                                                gridDelegate:
-                                                    SliverGridDelegateWithFixedCrossAxisCount(
-                                                      crossAxisCount: 2,
-                                                      mainAxisSpacing: 20,
-                                                      crossAxisSpacing: 20,
-                                                      childAspectRatio: 1.2,
-                                                    ),
-                                                itemCount: 4,
-                                                itemBuilder: (context, index) =>
-                                                    CardLoading(
-                                                      height: 100,
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                            10,
-                                                          ),
-                                                    ),
-                                              )
+                                            ? const StatCardGridSkeleton()
                                             : GridView(
                                                 shrinkWrap: true,
                                                 physics:
                                                     NeverScrollableScrollPhysics(),
                                                 gridDelegate:
-                                                    SliverGridDelegateWithFixedCrossAxisCount(
-                                                      crossAxisCount: 2,
-                                                      mainAxisSpacing: 16,
-                                                      crossAxisSpacing: 16,
-                                                      childAspectRatio: 1.1,
+                                                    statCardGridDelegate(
+                                                      context,
                                                     ),
                                                 children: [
                                                   businessCardWidget(
@@ -798,6 +665,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                                     ),
                                                     bgColor:
                                                         Colors.red.shade100,
+                                                    isCurrency: false,
                                                   ),
                                                   businessCardWidget(
                                                     context: context,
@@ -815,6 +683,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                                     ),
                                                     bgColor:
                                                         Colors.blue.shade100,
+                                                    isCurrency: false,
                                                   ),
 
                                                   businessCardWidget(
@@ -833,11 +702,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                                     ),
                                                     bgColor:
                                                         Colors.green.shade100,
+                                                    isCurrency: false,
                                                   ),
                                                 ],
                                               ),
 
-                                        SizedBox(height: 20),
+                                        const SizedBox(height: 24),
                                         Text(
                                           "Analytics & Insights",
                                           style: Theme.of(context)
@@ -851,18 +721,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                                 fontSize: 18,
                                               ),
                                         ),
-                                        SizedBox(height: 20),
+                                        const SizedBox(height: 16),
 
                                         barChartCard(
                                           expense.departmentExpense,
                                           context,
                                         ),
-                                        SizedBox(height: 15),
                                       ],
                                     )
                                   : SizedBox.shrink(),
-                              SizedBox(height: 15),
-                              SizedBox(height: 15),
+                              // Just enough to scroll the last card clear of the
+                              // floating button: the button reaches 72 above the
+                              // bar; with the page's 20 this leaves a 12 gap.
+                              const SizedBox(height: 64),
                             ],
                           ),
                   ],

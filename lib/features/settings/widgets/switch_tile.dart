@@ -23,26 +23,35 @@ class SwitchTile extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return ListTile(
-      leading: HugeIcon(
-        icon: icon,
-        color: isDark ? Colors.grey[400] : Colors.grey[600],
+      leading: SizedBox(
+        width: 36,
+        height: 36,
+        child: Center(
+          child: HugeIcon(
+            icon: icon,
+            size: 20,
+            color: isDark ? Colors.grey[400] : Colors.grey[600],
+          ),
+        ),
       ),
       title: Text(
         title,
         style: TextStyle(
-          fontWeight: FontWeight.w500,
+          fontWeight: FontWeight.w600,
+          fontSize: 16,
           color: isDark ? Colors.white : Colors.black87,
         ),
       ),
       subtitle: Text(
         subtitle,
         style: TextStyle(
-          fontSize: 13,
+          fontSize: 14,
+          height: 1.3,
           color: isDark ? Colors.grey[400] : Colors.grey[600],
         ),
       ),
       trailing: MoboToggle(value: value, onChanged: onChanged),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
     );
   }
 }

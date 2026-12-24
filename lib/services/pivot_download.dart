@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../core/network/device_user_agent.dart';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
@@ -17,6 +18,7 @@ class PivotXlsxDownloader {
       Uri.parse('$baseUrl/web/pivot/export_xlsx'),
       headers: {
         'Cookie': 'session_id=$sessionId',
+        'User-Agent': DeviceUserAgent.value,
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: {'data': jsonEncode(pivotData)},
