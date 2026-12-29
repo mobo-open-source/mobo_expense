@@ -20,6 +20,14 @@ class Expense {
   final List<dynamic> attachment;
   final List<dynamic> splitExpense;
 
+  /// `[id, name]` of the currency `totalAmount` is expressed in (empty if the
+  /// fetch didn't ask for it).
+  final List<dynamic> currencyId;
+
+  /// Odoo's `product_has_cost`: the category carries a fixed price, which is
+  /// what hides its Split button on 17, 18 and 19.
+  final bool productHasCost;
+
   Expense({
     required this.id,
     required this.employeeId,
@@ -39,6 +47,8 @@ class Expense {
     required this.manager,
     required this.attachment,
     required this.splitExpense,
+    this.productHasCost = false,
+    this.currencyId = const [],
   });
 
   ///  SAFE LIST PARSER (IMPORTANT)
@@ -47,6 +57,13 @@ class Expense {
     if (value is List) return value;
     return [];
   }
+
+  /// An empty Char field reads as `false`, not null, so `?? ""` is not enough.
+  ///
+  /// It only started to matter on Odoo 20, where `name` is no longer required:
+  /// a draft made from an attached receipt has neither a name nor a product,
+  /// and `false` assigned to a `String` failed every list that held one.
+  static String _text(dynamic value) => value is String ? value : "";
 
   factory Expense.fromJson(Map<String, dynamic> json) {
     return Expense(
@@ -57,28 +74,32 @@ class Expense {
       department: _safeList(json['department_id']),
       manager: _safeList(json['manager_id']),
       splitExpense: _safeList(json['split_expense_origin_id']),
+      productHasCost: json['product_has_cost'] == true,
+      currencyId: _safeList(json['currency_id'] ?? json['company_currency_id']),
       attachment: _safeList(json['message_main_attachment_id']),
       activityIds: _safeList(json['activity_ids']),
       companyId: _safeList(json['company_id']),
       productId: _safeList(json['product_id']),
 
-      name: json['name'] ?? "",
+      name: _text(json['name']),
 
-      description: json['description'] == false
-          ? ""
-          : (json['description'] ?? ""),
+      description: _text(json['description']),
 
       date: json['date'] == null || json['date'] == false
           ? ""
           : DateFormat('dd-MM-yyyy').format(DateTime.parse(json['date'])),
 
-      paymentMode: json['payment_mode'] ?? "",
+      paymentMode: _text(json['payment_mode']),
 
       totalAmount: (json['total_amount'] ?? 0).toDouble(),
       taxAmount: (json['tax_amount'] ?? 0).toDouble(),
 
-      /// Odoo sends this field
-      untaxAmount: (json['untaxed_amount'] ?? 0).toDouble(),
+      /// `untaxed_amount` on Odoo 19; 17 and 18 call the same figure
+      /// `untaxed_amount_currency`, and reading only the first left every
+      /// expense on those versions showing an untaxed total of zero.
+      untaxAmount:
+          (json['untaxed_amount'] ?? json['untaxed_amount_currency'] ?? 0)
+              .toDouble(),
 
       state: json['state'] ?? "",
     );
@@ -123,6 +144,8 @@ class Expense {
     List<dynamic>? manager,
     List<dynamic>? attachment,
     List<dynamic>? splitExpense,
+    bool? productHasCost,
+    List<dynamic>? currencyId,
   }) {
     return Expense(
       id: id ?? this.id,
@@ -143,6 +166,8 @@ class Expense {
       manager: manager ?? this.manager,
       attachment: attachment ?? this.attachment,
       splitExpense: splitExpense ?? this.splitExpense,
+      productHasCost: productHasCost ?? this.productHasCost,
+      currencyId: currencyId ?? this.currencyId,
     );
   }
 }

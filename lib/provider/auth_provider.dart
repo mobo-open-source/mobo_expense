@@ -1,3 +1,4 @@
+import '../core/services/expense_access_service.dart';
 import 'package:flutter/material.dart';
 import 'package:mobo_expenses/sharedpreferences/shared_pref.dart';
 import 'package:odoo_rpc/odoo_rpc.dart';
@@ -143,12 +144,19 @@ class AuthProvider extends ChangeNotifier {
 
       client = res;
 
+      // Resolved while the sign-in spinner is still up, so the startup screen
+      // shows the right bottom-bar tabs from its first frame.
+      final isAdmin = await ExpenseAccessService().isAdministrator();
+
       isLoading = false;
       dbList = [];
       notifyListeners();
+      if (!context.mounted) return;
       Navigator.pushAndRemoveUntil(
         context,
-        MaterialPageRoute(builder: (context) => Loading()),
+        MaterialPageRoute(
+          builder: (context) => Loading(initialIsAdmin: isAdmin),
+        ),
         (Route<dynamic> route) => false,
       );
     } catch (e) {

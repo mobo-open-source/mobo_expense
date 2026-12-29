@@ -1,4 +1,4 @@
-import 'package:card_loading/card_loading.dart';
+import 'package:mobo_expenses/shared/widgets/loaders/app_shimmer.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show Icons;
 import 'package:flutter_test/flutter_test.dart';
@@ -92,7 +92,7 @@ void main() {
     );
     expect(find.text('Monthly Report'), findsOneWidget);
     expect(find.text('Monthly Expense'), findsNothing);
-    expect(find.byType(CardLoading), findsWidgets);
+    expect(find.byType(ShimmerBox), findsWidgets);
   });
 
   testWidgets("monthly report no data", (WidgetTester tester) async {
@@ -107,8 +107,10 @@ void main() {
       ),
     );
     expect(find.text('Monthly Report'), findsOneWidget);
-    expect(find.text('Monthly Expense'), findsWidgets);
-    expect(find.text('No data found'), findsOneWidget);
+    // An empty report says so rather than drawing a titled empty chart, which
+    // was indistinguishable from one that had failed to load.
+    expect(find.text('Nothing to report yet'), findsOneWidget);
+    expect(find.text('Monthly Expense'), findsNothing);
   });
 
   testWidgets("monthly expense with data", (WidgetTester tester) async {
@@ -167,8 +169,9 @@ void main() {
     final category = find.text('Category');
     await tester.tap(category);
     await tester.pump();
-    expect(find.text("Category-wise Expense"), findsWidgets);
-    expect(find.text("No data found"), findsOneWidget);
+    // An empty report explains itself instead of drawing a titled empty chart.
+    expect(find.text('No categories to chart'), findsOneWidget);
+    expect(find.text("Category-wise Expense"), findsNothing);
   });
 
   testWidgets("category report screen with  data", (WidgetTester tester) async {
@@ -213,8 +216,9 @@ void main() {
     final category = find.text('Company');
     await tester.tap(category);
     await tester.pump();
-    expect(find.text("Company Monthly Expense"), findsWidgets);
-    expect(find.text("No data found"), findsOneWidget);
+    // An empty report explains itself instead of drawing a titled empty chart.
+    expect(find.text('Nothing to report yet'), findsOneWidget);
+    expect(find.text("Company Monthly Expense"), findsNothing);
   });
 
   testWidgets("company report screen with  data", (WidgetTester tester) async {
@@ -261,8 +265,9 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
     await tester.tap(category);
     await tester.pump();
-    expect(find.text("Company Category-wise Expense"), findsWidgets);
-    expect(find.text("No data found"), findsOneWidget);
+    // An empty report explains itself instead of drawing a titled empty chart.
+    expect(find.text('No categories to chart'), findsOneWidget);
+    expect(find.text("Company Category-wise Expense"), findsNothing);
   });
 
   testWidgets("All Category report screen with  data", (

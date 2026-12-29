@@ -4,7 +4,9 @@ import 'package:hugeicons/hugeicons.dart';
 
 import '../../features/home/expense/expense_details_screen.dart';
 import '../../model/expense_model.dart';
+import '../../services/currency_symbol.dart';
 import '../constants/constants.dart';
+import 'status_badge.dart';
 
 Widget expenseCardWidget(
   BuildContext context, {
@@ -17,44 +19,11 @@ Widget expenseCardWidget(
   required String amount,
   required Expense expense,
 }) {
-  Color bgColor;
-  Color textColor;
   final isDark = Theme.of(context).brightness == Brightness.dark;
 
-  switch (status) {
-    case 'approved':
-      bgColor = isDark ? Colors.green : Colors.green.withAlpha(30);
-      textColor = isDark ? Colors.white : Colors.green.shade800;
-      break;
-
-    case 'draft':
-      bgColor = isDark ? Colors.blue : Colors.blue.withAlpha(30);
-      textColor = isDark ? Colors.white : Colors.blue.shade800;
-      break;
-    case 'submitted':
-      bgColor = isDark ? Colors.orange : Colors.orange.withAlpha(30);
-      textColor = isDark ? Colors.white : Colors.orange.shade800;
-      break;
-    case 'refused':
-      bgColor = isDark ? Colors.red : Colors.red.withAlpha(30);
-      textColor = isDark ? Colors.white : Colors.red.shade800;
-      break;
-    case 'posted':
-      bgColor = isDark ? Colors.green : Colors.green.withAlpha(30);
-      textColor = isDark ? Colors.white : Colors.green.shade800;
-      break;
-    case 'paid':
-      bgColor = isDark ? Colors.green : Colors.green.withAlpha(30);
-      textColor = isDark ? Colors.white : Colors.green.shade800;
-      break;
-    case 'done':
-      bgColor = isDark ? Colors.green : Colors.green.withAlpha(30);
-      textColor = isDark ? Colors.white : Colors.green.shade800;
-      break;
-    default:
-      bgColor = Colors.black26;
-      textColor = Colors.black;
-  }
+  final Color statusColor = statusColorFor(status);
+  final Color bgColor = statusColor.withValues(alpha: isDark ? 0.2 : 0.12);
+  final Color textColor = statusColor;
 
   return GestureDetector(
     key: const Key('details_button'),
@@ -77,7 +46,23 @@ Widget expenseCardWidget(
       decoration: BoxDecoration(
         color: isDark ? Colors.white.withOpacity(0.11) : Colors.white,
         borderRadius: BorderRadius.circular(MoboRadius.card),
-        boxShadow: [MoboShadows.soft],
+        // Even and low rather than MoboShadows.soft's 6/6 offset, which
+        // pooled under the bottom-right corner and read as a hard edge. A wide
+        // blur with a small drop plus a faint contact layer lets the card melt
+        // into the page.
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.06),
+            blurRadius: 18,
+            spreadRadius: -2,
+            offset: const Offset(0, 6),
+          ),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 4,
+            offset: const Offset(0, 1),
+          ),
+        ],
       ),
 
       child: Column(
@@ -125,22 +110,9 @@ Widget expenseCardWidget(
                     Row(
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
-                        Container(
-                          decoration: BoxDecoration(
-                            color: bgColor,
-                            borderRadius: BorderRadius.circular(
-                              MoboRadius.button,
-                            ),
-                          ),
-                          padding: EdgeInsets.all(8),
-                          child: Text(
-                            status,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: textColor,
-                            ),
-                          ),
+                        StatusBadge(
+                          label: status.replaceAll('_', ' '),
+                          color: statusColor,
                         ),
                       ],
                     ),
@@ -168,12 +140,14 @@ Widget expenseCardWidget(
                 ],
               ),
 
-              Text(
-                "\$ $amount",
-                style: TextStyle(
-                  fontSize: 14,
-                  color: isDark ? Colors.white : Colors.black87,
-                  fontWeight: FontWeight.w700,
+              CompanyCurrency(
+                builder: (context, symbol) => Text(
+                  symbol.isEmpty ? amount : "$symbol $amount",
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: isDark ? Colors.white : Colors.black87,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
             ],

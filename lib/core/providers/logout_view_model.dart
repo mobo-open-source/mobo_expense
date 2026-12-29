@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:mobo_expenses/core/constants/app_theme.dart';
 
 import 'package:provider/provider.dart';
 import '../../../main.dart';
@@ -7,97 +8,34 @@ import '../../../provider/common_provider.dart';
 import '../../../provider/expense_provider.dart';
 import '../../app_entry.dart';
 import '../../provider/bottom_nav_provider.dart';
+import '../../shared/widgets/dialogs/common_dialog.dart';
 import '../services/session_service.dart';
+import '../services/sign_out_scope.dart';
 import '../../features/settings/providers/settings_provider.dart';
 import '../../shared/widgets/snackbars/custom_snackbar.dart';
 import '../../shared/widgets/loaders/loading_widget.dart';
 import '../routing/page_transition.dart';
+import '../../features/profile/providers/profile_provider.dart';
 
 class LogoutViewModel extends ChangeNotifier {
   Future<void> confirmLogout(BuildContext context) async {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      barrierDismissible: true,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        elevation: isDark ? 0 : 8,
-        backgroundColor: isDark ? Colors.grey[900] : Colors.white,
-        title: Text(
-          'Confirm Logout',
-          style: Theme.of(context).textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w700,
-            color: isDark
-                ? Colors.white
-                : Theme.of(context).colorScheme.onSurface,
-          ),
-        ),
-        content: Text(
-          'Are you sure you want to log out? Your session will be ended.',
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: isDark
-                ? Colors.grey[300]
-                : Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-        ),
-        actionsPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 12,
-        ),
-        actions: [
-          Row(
-            children: [
-              Expanded(
-                child: TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(false),
-                  style: TextButton.styleFrom(
-                    foregroundColor: isDark
-                        ? Colors.grey[400]
-                        : Theme.of(context).colorScheme.onSurfaceVariant,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  child: const Text(
-                    'Cancel',
-                    style: TextStyle(fontWeight: FontWeight.w500),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: () => Navigator.of(ctx).pop(true),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: isDark
-                        ? Colors.red[700]
-                        : Theme.of(context).colorScheme.error,
-                    foregroundColor: isDark
-                        ? Colors.white
-                        : Theme.of(context).colorScheme.onError,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 12,
-                    ),
-                    elevation: isDark ? 0 : 3,
-                  ),
-                  child: const Text(
-                    'Log Out',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
+    // Routed through CommonDialog rather than a second hand-rolled
+    // AlertDialog. This one styled Cancel as a bare TextButton while the
+    // settings screen's version used a bordered one, so the same "Confirm
+    // Logout" looked different depending on where it was opened from.
+    //
+    // Not marked destructive: signing out is final but destroys nothing, and
+    // the error colour is reserved for actions that do.
+    final confirmed = await CommonDialog.confirm(
+      context,
+      title: 'Confirm Logout',
+      message: 'Are you sure you want to log out? Your session will be ended.',
+      confirmText: 'Log Out',
+      cancelText: 'Cancel',
+
+      // No leading icon: the dialog this replaced showed the title alone,
+      // and the tinted icon box added nothing a two-word title doesn't
+      // already say.
     );
 
     if (confirmed == true && context.mounted) {
@@ -106,6 +44,11 @@ class LogoutViewModel extends ChangeNotifier {
   }
 
   Future<void> _performLogout(BuildContext context) async {
+    // Opened before the dialog and the delay below, not only when the session
+    // is cleared: screens behind the dialog start failing as soon as the
+    // providers are reset, which is before the session goes.
+    SignOutScope.begin();
+
     BuildContext? dialogContext;
 
     showDialog(
@@ -117,8 +60,8 @@ class LogoutViewModel extends ChangeNotifier {
         final color = isDark
             ? Colors.white
             : Theme.of(context).colorScheme.primary;
-        return WillPopScope(
-          onWillPop: () async => false,
+        return PopScope(
+          canPop: false,
           child: Dialog(
             backgroundColor: isDark ? Colors.grey[900] : Colors.white,
             shape: RoundedRectangleBorder(
@@ -184,20 +127,33 @@ class LogoutViewModel extends ChangeNotifier {
       },
     );
 
+    // Everything read off `context` is resolved before the first await, so
+    // none of it depends on this screen still being mounted afterwards.
+    final navigator = Navigator.of(context);
+    final bottomNav = context.read<BottomNavProvider>();
+    final expenseProvider = context.read<ExpenseProvider>();
+    final commonProvider = context.read<CommonProvider>();
+    final sessionService = context.read<SessionService>();
+    final profileProvider = context.read<ProfileProvider>();
+
     await Future.delayed(const Duration(milliseconds: 900));
 
-    final nav = await context.read<BottomNavProvider>();
-    final expenseProvider = Provider.of<ExpenseProvider>(
-      context,
-      listen: false,
-    );
-
     expenseProvider.reset();
+    // The search panel lives on CommonProvider, so signing out has to clear
+    // that too — otherwise the next account to sign in on this device opens
+    // the list with the previous one's filters already applied.
+    commonProvider.reset();
+    // Drops the cached profile *and* every field name discovered against this
+    // server. ProfileProvider is registered once in main.dart and outlives
+    // the account, so a schema resolved for a 17 database would otherwise be
+    // sent to the 19 one signed in next — and Odoo fails the entire read for
+    // one unrecognized field name.
+    profileProvider.resetState();
 
-    nav.signOutIndex();
+    bottomNav.signOutIndex();
 
     /// Perform logout using SessionService
-    await context.read<SessionService>().logout();
+    await sessionService.logout();
 
     /// Close dialog
     if (dialogContext != null && dialogContext!.mounted) {
@@ -205,12 +161,15 @@ class LogoutViewModel extends ChangeNotifier {
     }
 
     /// Navigate to AppEntry (root decides next screen based on session state)
+    navigator.pushAndRemoveUntil(
+      dynamicRoute(navigator.context, const AppEntry()),
+      (route) => false,
+    );
+
+    // Shown last, and only once the login flow is on screen: CustomSnackbar
+    // clears the queue before showing, so anything that slipped out earlier is
+    // replaced by the confirmation rather than the other way round.
     if (context.mounted) {
-      Navigator.pushAndRemoveUntil(
-        context,
-        dynamicRoute(context, const AppEntry()),
-        (route) => false,
-      );
       CustomSnackbar.showSuccess(context, 'Logged out successfully');
     }
   }

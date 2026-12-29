@@ -8,6 +8,9 @@ class BiometricService {
   static LocalAuthentication? _localAuth;
   static bool _isInitialized = false;
 
+  /// When the user last passed the device's authentication prompt.
+  static DateTime? lastAuthenticatedAt;
+
   static Future<void> _ensureInitialized() async {
     if (!_isInitialized) {
       _localAuth = LocalAuthentication();
@@ -35,6 +38,18 @@ class BiometricService {
       return canCheckBiometrics;
     } on PlatformException catch (e) {
       return false;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /// True when the device has any way to authenticate: biometrics, or a
+  /// PIN / pattern / password screen lock. False when the user has removed
+  /// the phone's screen lock entirely.
+  static Future<bool> canAuthenticate() async {
+    try {
+      await _ensureInitialized();
+      return await _localAuth!.isDeviceSupported();
     } catch (e) {
       return false;
     }
@@ -75,8 +90,8 @@ class BiometricService {
         return false;
       }
 
-      final bool isAvailable = await isBiometricAvailable();
-      if (!isAvailable) {
+      // biometricOnly is false, so a PIN/pattern screen lock is enough.
+      if (!await canAuthenticate()) {
         return false;
       }
 
@@ -88,6 +103,8 @@ class BiometricService {
           useErrorDialogs: true,
         ),
       );
+
+      if (didAuthenticate) lastAuthenticatedAt = DateTime.now();
 
       return didAuthenticate;
     } on PlatformException catch (e) {

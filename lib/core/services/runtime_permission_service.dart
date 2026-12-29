@@ -60,6 +60,57 @@ class RuntimePermissionService {
     return false;
   }
 
+  /// Storage access for saving a report into the public Downloads folder.
+  ///
+  /// Only Android 9 and below can grant this — from Android 10 the save goes
+  /// through MediaStore, which needs no permission, and [Permission.storage]
+  /// there reports as permanently denied however the user answers. Callers must
+  /// therefore only reach this on the versions that genuinely require it,
+  /// otherwise the user is sent to a Settings screen with no switch to flip.
+  static Future<bool> requestStoragePermission(
+    BuildContext context, {
+    bool showRationale = true,
+  }) async {
+    final status = await Permission.storage.status;
+
+    if (status.isGranted) {
+      return true;
+    }
+
+    if (status.isDenied) {
+      final result = await Permission.storage.request();
+      if (result.isGranted) {
+        return true;
+      }
+      // A first refusal is answered in place by the caller's message rather
+      // than by sending the user to Settings, which Android still allows them
+      // to reconsider on the next attempt.
+      if (result.isPermanentlyDenied && showRationale && context.mounted) {
+        await _showPermissionDialog(
+          context,
+          'Storage Permission',
+          'Saving reports to your Downloads folder requires storage access. '
+              'Please enable it in settings.',
+        );
+      }
+      return false;
+    }
+
+    if (status.isPermanentlyDenied) {
+      if (showRationale && context.mounted) {
+        await _showPermissionDialog(
+          context,
+          'Storage Permission',
+          'Saving reports to your Downloads folder requires storage access. '
+              'Please enable it in settings.',
+        );
+      }
+      return false;
+    }
+
+    return false;
+  }
+
   static Future<void> _showPermissionDialog(
     BuildContext context,
     String title,

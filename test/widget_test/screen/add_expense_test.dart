@@ -45,11 +45,13 @@ void main() {
     when(() => expenseProvider.odooVersion).thenReturn('19');
     when(() => expenseProvider.expenseInitial()).thenReturn(null);
     when(() => userProvider.isAdmin).thenReturn(true);
-    when(() => commonProvider.isFormReady(
-          amount: any(named: 'amount'),
-          date: any(named: 'date'),
-          title: any(named: 'title'),
-        )).thenReturn(false);
+    when(
+      () => commonProvider.isFormReady(
+        amount: any(named: 'amount'),
+        date: any(named: 'date'),
+        title: any(named: 'title'),
+      ),
+    ).thenReturn(false);
     when(() => commonProvider.selctedEmployee).thenReturn(null);
   });
 
@@ -62,6 +64,8 @@ void main() {
         userProvider: userProvider,
       ),
     );
+    // The employee field is a skeleton until the screen's own load is over.
+    await tester.pumpAndSettle();
     expect(find.byType(AddExpensesScreen), findsOneWidget);
   });
 
@@ -74,6 +78,8 @@ void main() {
         userProvider: userProvider,
       ),
     );
+    // The employee field is a skeleton until the screen's own load is over.
+    await tester.pumpAndSettle();
     expect(find.byType(AddExpensesScreen), findsOneWidget);
     expect(find.text("Create Expense"), findsNWidgets(2));
     expect(find.text("Employee Details"), findsWidgets);
@@ -93,14 +99,19 @@ void main() {
         userProvider: userProvider,
       ),
     );
+    // The employee field is a skeleton until the screen's own load is over.
+    await tester.pumpAndSettle();
     expect(find.byType(AddExpensesScreen), findsOneWidget);
     expect(find.text("Create Expense"), findsWidgets);
     expect(find.text("Employee Details"), findsWidgets);
     expect(find.text("Expense Details"), findsOneWidget);
     expect(find.text("fake"), findsOneWidget);
 
-    final remove = find.byKey(Key("employee_remove"));
-    expect(remove, findsOneWidget);
+    // An admin can still change the employee: the field stays the open,
+    // searchable one — not a locked display — even once a value is chosen.
+    // There is no separate "remove" step any more; tapping the field and
+    // picking someone else replaces the value in one action instead of two.
+    expect(find.byType(TextField), findsWidgets);
   });
 
   testWidgets("checking the adding expense selected employee not", (
@@ -118,11 +129,13 @@ void main() {
         userProvider: userProvider,
       ),
     );
+    // The employee field is a skeleton until the screen's own load is over.
+    await tester.pumpAndSettle();
     expect(find.byType(AddExpensesScreen), findsOneWidget);
     expect(find.text("Create Expense"), findsWidgets);
     expect(find.text("Employee Details"), findsWidgets);
     expect(find.text("Notes (Optional)"), findsOneWidget);
-    expect(find.text("Type to search  employees"), findsOneWidget);
+    expect(find.text("Search employees"), findsOneWidget);
   });
 
   testWidgets("checking the adding expense selected ", (
@@ -141,6 +154,8 @@ void main() {
         userProvider: userProvider,
       ),
     );
+    // The employee field is a skeleton until the screen's own load is over.
+    await tester.pumpAndSettle();
     expect(find.byType(AddExpensesScreen), findsOneWidget);
     expect(find.text("Create Expense"), findsWidgets);
     expect(find.text("Employee Details"), findsWidgets);
@@ -148,17 +163,72 @@ void main() {
     expect(find.byType(TextField), findsWidgets);
     expect(find.text("Enter Expense Title"), findsOneWidget);
     expect(find.text("Expense Amount"), findsOneWidget);
-    final fields = find.byType(TextFormField);
-    await tester.enterText(fields.at(0), 'Lunch');
-    await tester.enterText(fields.at(1), '150');
-    await tester.enterText(fields.at(2), '13-06-2025');
+    // Index 0 is the employee field's own in-field search box, now that
+    // its search box is the field itself rather than a separate one below.
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(1), 'Lunch');
+    await tester.enterText(fields.at(2), '150');
+    await tester.enterText(fields.at(3), '13-06-2025');
     expect(find.text('Lunch'), findsOneWidget);
     expect(find.text('150'), findsOneWidget);
     await tester.pump(const Duration(seconds: 5));
     await tester.pump(const Duration(seconds: 5));
     expect(find.text("Notes (Optional)"), findsOneWidget);
-    expect(find.text("Type to search  employees"), findsNothing);
+    expect(find.text("fake"), findsOneWidget);
     final submitButton = find.byKey(Key("button_container"));
     expect(submitButton, findsOneWidget);
+  });
+
+  testWidgets("a non-admin cannot change the auto-selected employee", (
+    WidgetTester tester,
+  ) async {
+    final employee = Employee(id: 1, name: 'fake', workPhone: '2232');
+
+    when(() => userProvider.isAdmin).thenReturn(false);
+    when(() => commonProvider.selctedEmployee).thenReturn(employee);
+
+    await tester.pumpWidget(
+      wrapWithProviders(
+        child: const AddExpensesScreen(),
+        expenseProvider: expenseProvider,
+        commonProvider: commonProvider,
+        userProvider: userProvider,
+      ),
+    );
+    // The employee field is a skeleton until the screen's own load is over.
+    await tester.pumpAndSettle();
+
+    // The employee is still shown …
+    expect(find.text("fake"), findsOneWidget);
+
+    // … but as plain, non-editable text: a non-admin gets no in-field
+    // search box for it at all, only Title/Amount/Date/Notes' four.
+    expect(find.byType(TextField), findsNWidgets(4));
+  });
+
+  testWidgets("an admin can still change the auto-selected employee", (
+    WidgetTester tester,
+  ) async {
+    final employee = Employee(id: 1, name: 'fake', workPhone: '2232');
+
+    when(() => userProvider.isAdmin).thenReturn(true);
+    when(() => commonProvider.selctedEmployee).thenReturn(employee);
+
+    await tester.pumpWidget(
+      wrapWithProviders(
+        child: const AddExpensesScreen(),
+        expenseProvider: expenseProvider,
+        commonProvider: commonProvider,
+        userProvider: userProvider,
+      ),
+    );
+    // The employee field is a skeleton until the screen's own load is over.
+    await tester.pumpAndSettle();
+
+    expect(find.text("fake"), findsOneWidget);
+
+    // An admin's employee field is a fifth, genuinely editable TextField
+    // alongside Title/Amount/Date/Notes' four.
+    expect(find.byType(TextField), findsNWidgets(5));
   });
 }

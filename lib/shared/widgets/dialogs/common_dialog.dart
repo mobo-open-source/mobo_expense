@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+
+import '../forms/mobo_dialog_actions.dart';
+import '../forms/mobo_field_shell.dart';
 import 'package:hugeicons/hugeicons.dart';
 
 /// Common, theme-aware popup dialog used across the app
@@ -52,175 +55,179 @@ class CommonDialog extends StatelessWidget {
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       backgroundColor: isDark ? const Color(0xFF1E1E1E) : Colors.white,
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (topIconCentered) ...[
-              if (icon != null) ...[
-                Center(
-                  child: Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: primary.withOpacity(0.08),
-                      borderRadius: BorderRadius.circular(30),
-                    ),
-                    child: HugeIcon(
-                      icon: icon!,
-                      size: 26,
-                      color: destructivePrimary ? Colors.red : primary,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-              ],
-              Text(
-                title,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: isDark ? Colors.white : Colors.black87,
-                ),
-              ),
-              if (message != null && message!.trim().isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  message!,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 14,
-                    height: 1.35,
-                    color: isDark ? Colors.grey[300] : Colors.grey[700],
-                  ),
-                ),
-              ],
-            ] else ...[
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  if (icon != null) ...[
-                    Container(
-                      padding: const EdgeInsets.all(10),
+      // Narrow phones need a tighter inset than the 40px default; tablets cap
+      // the width instead of stretching the dialog across the screen.
+      insetPadding: EdgeInsets.symmetric(
+        horizontal: MediaQuery.sizeOf(context).width < 360 ? 16 : 24,
+        vertical: 24,
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (topIconCentered) ...[
+                if (icon != null) ...[
+                  Center(
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: (destructivePrimary ? Colors.red : primary)
-                            .withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: (destructivePrimary ? Colors.red : primary)
-                              .withOpacity(0.2),
-                        ),
+                        color: primary.withOpacity(0.08),
+                        borderRadius: BorderRadius.circular(30),
                       ),
                       child: HugeIcon(
                         icon: icon!,
-                        size: 20,
+                        size: 26,
                         color: destructivePrimary ? Colors.red : primary,
                       ),
                     ),
-                    const SizedBox(width: 12),
-                  ],
-                  Expanded(
-                    child: Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        color: isDark ? Colors.white : Colors.black87,
-                      ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: isDark ? Colors.white : Colors.black87,
+                  ),
+                ),
+                if (message != null && message!.trim().isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    message!,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.35,
+                      color: isDark ? Colors.grey[300] : Colors.grey[700],
                     ),
                   ),
                 ],
-              ),
-              if (message != null && message!.trim().isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  message!,
-                  style: TextStyle(
-                    fontSize: 14,
-                    height: 1.35,
-                    color: isDark ? Colors.grey[300] : Colors.grey[700],
+              ] else ...[
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    if (icon != null) ...[
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: (destructivePrimary ? Colors.red : primary)
+                              .withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: (destructivePrimary ? Colors.red : primary)
+                                .withOpacity(0.2),
+                          ),
+                        ),
+                        child: HugeIcon(
+                          icon: icon!,
+                          size: 20,
+                          color: destructivePrimary ? Colors.red : primary,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                    ],
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: isDark ? Colors.white : Colors.black87,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (message != null && message!.trim().isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    message!,
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.35,
+                      color: isDark ? Colors.grey[300] : Colors.grey[700],
+                    ),
+                  ),
+                ],
+              ],
+              if (body != null) ...[const SizedBox(height: 12), body!],
+              if (showInput) ...[
+                const SizedBox(height: 14),
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    hintText: inputHint ?? 'Placeholder',
+                    filled: true,
+                    fillColor: isDark ? Colors.grey[850] : Colors.grey[50],
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(
+                        color: isDark ? Colors.grey[700]! : Colors.grey[300]!,
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(color: primary, width: 2),
+                    ),
                   ),
                 ),
               ],
-            ],
-            if (body != null) ...[const SizedBox(height: 12), body!],
-            if (showInput) ...[
-              const SizedBox(height: 14),
-              TextField(
-                controller: controller,
-                autofocus: true,
-                decoration: InputDecoration(
-                  hintText: inputHint ?? 'Placeholder',
-                  filled: true,
-                  fillColor: isDark ? Colors.grey[850] : Colors.grey[50],
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 12,
-                  ),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(
-                      color: isDark ? Colors.grey[700]! : Colors.grey[300]!,
-                    ),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(color: primary, width: 2),
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                if (secondaryLabel != null && onSecondary != null) ...[
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: onSecondary,
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        side: BorderSide(
-                          color: isDark ? Colors.grey[600]! : Colors.grey[300]!,
-                        ),
-                        backgroundColor: isDark
-                            ? const Color(0xFF1E1E1E)
-                            : Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        textStyle: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      child: Text(
-                        secondaryLabel!,
-                        style: TextStyle(
-                          color: isDark ? Colors.grey[300] : Colors.black87,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                ],
-                Expanded(
+              const SizedBox(height: 16),
+              // The shared action pair, so every confirmation in the app offers
+              // the same two equal-width buttons rather than a hand-rolled mix.
+              if (secondaryLabel != null && onSecondary != null)
+                MoboDialogActions(
+                  cancelLabel: secondaryLabel!,
+                  confirmLabel: primaryLabel,
+                  onCancel: onSecondary,
+                  onConfirm: onPrimary,
+                  isDestructive: destructivePrimary,
+                )
+              else
+                SizedBox(
+                  height: 48,
                   child: ElevatedButton(
                     onPressed: onPrimary,
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: primaryBg,
+                      backgroundColor: destructivePrimary
+                          ? moboErrorRed
+                          : primaryBg,
                       foregroundColor: primaryFg,
                       elevation: 0,
+                      shadowColor: Colors.transparent,
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      textStyle: const TextStyle(fontWeight: FontWeight.w700),
                     ),
-                    child: Text(primaryLabel),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        primaryLabel,
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-              ],
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -247,6 +254,7 @@ class CommonDialog extends StatelessWidget {
         secondaryLabel: cancelText,
         onSecondary: () => Navigator.of(ctx).pop(false),
         destructivePrimary: destructive,
+        topIconCentered: true,
       ),
     );
   }

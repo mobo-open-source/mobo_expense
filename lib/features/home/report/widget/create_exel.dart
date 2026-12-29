@@ -1,18 +1,38 @@
-import 'dart:convert';
-import 'dart:io';
-import 'package:flutter/foundation.dart';
-import 'package:open_file/open_file.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:excel/excel.dart';
-import 'package:universal_html/html.dart' show AnchorElement;
+import 'dart:typed_data';
 
+import 'package:excel/excel.dart';
+
+import '../../../../core/services/document_saver.dart';
 import '../../../../model/montly_expense_model.dart';
+import '../../../../shared/widgets/snackbars/document_save_feedback.dart';
 
 /// helpers
 CellValue _text(String v) => TextCellValue(v);
 CellValue _num(num v) => DoubleCellValue(v.toDouble());
 
-Future<void> createExcel(List<MonthlyAmountModel> data) async {
+const _xlsxMimeType =
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+/// Exports a report to .xlsx, saves it to Downloads and opens it.
+///
+/// The save and the open are separate outcomes: a device with no spreadsheet
+/// app still gets the file, and is told where it went. Previously both the
+/// "nothing can open this" result and any error on the way were discarded,
+/// which is why the button looked dead on some phones.
+Future<void> createExcel(
+  List<MonthlyAmountModel> data, {
+  String reportName = 'Report',
+}) async {
+  final result = await DocumentSaver.save(
+    bytes: _buildWorkbook(data),
+    fileName: '${reportName}_${DateTime.now().millisecondsSinceEpoch}.xlsx',
+    mimeType: _xlsxMimeType,
+  );
+
+  showDocumentSaveResult(result, fileType: '.xlsx', documentName: 'report');
+}
+
+Uint8List _buildWorkbook(List<MonthlyAmountModel> data) {
   final excel = Excel.createExcel();
   final Sheet sheet = excel['Sheet1'];
 
@@ -51,25 +71,9 @@ Future<void> createExcel(List<MonthlyAmountModel> data) async {
     sheet.appendRow(rowData);
   }
 
-  ///---------------- Save ----------------
-  final bytes = excel.encode()!;
-
-  if (kIsWeb) {
-    AnchorElement(
-        href:
-            'data:application/octet-stream;charset=utf-8;base64,${base64.encode(bytes)}',
-      )
-      ..setAttribute(
-        'download',
-        'Report_${DateTime.now().millisecondsSinceEpoch}.xlsx',
-      )
-      ..click();
-  } else {
-    final path = (await getApplicationSupportDirectory()).path;
-    final file = File(
-      '$path/Report_${DateTime.now().millisecondsSinceEpoch}.xlsx',
-    );
-    await file.writeAsBytes(bytes, flush: true);
-    OpenFile.open(file.path);
+  final bytes = excel.encode();
+  if (bytes == null) {
+    throw StateError('The spreadsheet could not be generated');
   }
+  return Uint8List.fromList(bytes);
 }

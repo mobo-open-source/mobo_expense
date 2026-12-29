@@ -63,7 +63,6 @@ void main() {
     when(
       () => profileProvider.formatAddress(any()),
     ).thenReturn("faked address");
-    when(() => profileProvider.hasPendingUpdates).thenReturn(false);
     when(() => profileProvider.loadRelatedCompany()).thenAnswer((_) async {});
 
     await tester.pumpWidget(
@@ -102,7 +101,6 @@ void main() {
     when(
       () => profileProvider.formatAddress(any()),
     ).thenReturn("faked address");
-    when(() => profileProvider.hasPendingUpdates).thenReturn(false);
     when(() => profileProvider.loadRelatedCompany()).thenAnswer((_) async {});
 
     await tester.pumpWidget(
@@ -142,13 +140,16 @@ void main() {
     when(
       () => profileProvider.formatAddress(any()),
     ).thenReturn("faked address");
-    when(() => profileProvider.hasPendingUpdates).thenReturn(false);
     when(() => profileProvider.loadRelatedCompany()).thenAnswer((_) async {});
     when(
       () => profileProvider.updateProfileFields(any()),
     ).thenAnswer((_) async {});
     when(
       () => profileProvider.updatePartnerFields(any()),
+    ).thenAnswer((_) async {});
+    // What the screen actually saves through; the two above are its parts.
+    when(
+      () => profileProvider.saveProfileEdits(any()),
     ).thenAnswer((_) async {});
 
     await tester.pumpWidget(

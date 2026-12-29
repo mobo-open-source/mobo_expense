@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -9,25 +10,46 @@ Widget barChartCard(List<DepartmentExpens> data, BuildContext context) {
       .map((d) => d.expense)
       .fold<double>(0, (prev, e) => e > prev ? e : prev);
 
-  final maxY = (maxExpense == 0) ? 1000.0 : (maxExpense * 1.2);
+  // Round the axis to "nice" steps (1/2/5 x 10^n) so the Y labels read cleanly.
+  double niceStep(double raw) {
+    if (raw <= 0) return 1;
+    final exp = math.pow(10, (math.log(raw) / math.ln10).floor()).toDouble();
+    final f = raw / exp;
+    final nice = f <= 1 ? 1 : (f <= 2 ? 2 : (f <= 5 ? 5 : 10));
+    return nice * exp;
+  }
 
-  double yInterval = maxY / 4;
-  if (yInterval <= 0) yInterval = 1;
+  final yInterval = niceStep((maxExpense == 0 ? 1000.0 : maxExpense) / 4);
+  final maxY = maxExpense == 0
+      ? yInterval * 4
+      : yInterval * ((maxExpense / yInterval).floor() + 1);
+
+  String compact(double v) {
+    if (v >= 10000000)
+      return '${(v / 10000000).toStringAsFixed(v % 10000000 == 0 ? 0 : 1)}Cr';
+    if (v >= 100000)
+      return '${(v / 100000).toStringAsFixed(v % 100000 == 0 ? 0 : 1)}L';
+    if (v >= 1000)
+      return '${(v / 1000).toStringAsFixed(v % 1000 == 0 ? 0 : 1)}K';
+    return v.toStringAsFixed(0);
+  }
 
   String shortLabel(String name) {
-    if (name.length <= 4) return name;
-    return '${name.substring(0, 4)}..';
+    final n = name.trim();
+    return n.length <= 3 ? n : n.substring(0, 3);
   }
 
   final isDark = Theme.of(context).brightness == Brightness.dark;
+  final axisColor = isDark ? Colors.grey.shade300 : Colors.grey.shade800;
 
   return Container(
     width: double.infinity,
     height: 300,
-    padding: EdgeInsets.only(left: 10, top: 10),
     decoration: BoxDecoration(
-      color: isDark ? Colors.grey.shade800 : Colors.white,
+      color: isDark ? Colors.grey[850] : Colors.white,
       borderRadius: BorderRadius.circular(MoboRadius.card),
+      // The CRM app's dark card outline.
+      border: isDark ? Border.all(color: Colors.grey[700]!, width: 1) : null,
       boxShadow: [
         BoxShadow(
           color: isDark ? Colors.black26 : Colors.grey.shade200,
@@ -37,19 +59,22 @@ Widget barChartCard(List<DepartmentExpens> data, BuildContext context) {
       ],
     ),
     child: Padding(
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text("Department Expense", style: TextStyle(fontSize: 14)),
+          Text(
+            "Department Expense",
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          ),
 
-          const SizedBox(height: 16),
+          const SizedBox(height: 20),
           Expanded(
             child: BarChart(
               BarChartData(
                 maxY: maxY,
                 minY: 0,
-                groupsSpace: 18,
+                alignment: BarChartAlignment.spaceAround,
 
                 titlesData: FlTitlesData(
                   show: true,
@@ -57,7 +82,7 @@ Widget barChartCard(List<DepartmentExpens> data, BuildContext context) {
                   bottomTitles: AxisTitles(
                     sideTitles: SideTitles(
                       showTitles: true,
-                      reservedSize: 40,
+                      reservedSize: 36,
                       getTitlesWidget: (value, meta) {
                         final index = value.toInt();
                         if (index < 0 || index >= data.length) {
@@ -66,10 +91,16 @@ Widget barChartCard(List<DepartmentExpens> data, BuildContext context) {
                         final dep = shortLabel(data[index].name);
                         return SideTitleWidget(
                           meta: meta,
+                          space: 10,
                           child: Text(
                             dep,
+                            maxLines: 1,
                             textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 8),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: axisColor,
+                            ),
                           ),
                         );
                       },
@@ -79,7 +110,7 @@ Widget barChartCard(List<DepartmentExpens> data, BuildContext context) {
                   leftTitles: AxisTitles(
                     sideTitles: SideTitles(
                       showTitles: true,
-                      reservedSize: 30,
+                      reservedSize: 44,
                       interval: yInterval,
                       getTitlesWidget: (value, meta) {
                         if (value < 0) {
@@ -88,8 +119,12 @@ Widget barChartCard(List<DepartmentExpens> data, BuildContext context) {
                         return SideTitleWidget(
                           meta: meta,
                           child: Text(
-                            value.toInt().toString(),
-                            style: TextStyle(fontSize: 8),
+                            compact(value),
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                              color: axisColor,
+                            ),
                           ),
                         );
                       },
@@ -150,7 +185,7 @@ Widget barChartCard(List<DepartmentExpens> data, BuildContext context) {
                     barRods: [
                       BarChartRodData(
                         toY: d.expense,
-                        width: 25,
+                        width: 22,
                         color: MoboColor.redColor,
                         borderRadius: const BorderRadius.only(
                           topLeft: Radius.circular(5),

@@ -179,7 +179,7 @@ void main() {
     expect(refusing, findsOneWidget);
     await tester.tap(refusing);
     await tester.pump();
-    expect(find.text('Submit refuse?'), findsOneWidget);
+    expect(find.text('Submit Refuse?'), findsOneWidget);
     final susccess = find.byKey(Key("Success"));
     final fail = find.byKey(Key("fail"));
     expect(susccess, findsOneWidget);
@@ -220,7 +220,7 @@ void main() {
     expect(refusing, findsOneWidget);
     await tester.tap(refusing);
     await tester.pump();
-    expect(find.text('Submit refuse?'), findsOneWidget);
+    expect(find.text('Submit Refuse?'), findsOneWidget);
     final susccess = find.byKey(Key("Success"));
     final fail = find.byKey(Key("fail"));
     expect(susccess, findsOneWidget);

@@ -28,22 +28,23 @@ class ProfileHeaderCard extends StatelessWidget {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     double rs(double size) {
-      final w = MediaQuery.of(context).size.width;
+      // Shortest side, not width, so a phone turned sideways keeps its
+      // portrait text size.
+      final w = MediaQuery.sizeOf(context).shortestSide;
       final scale = (w / 390.0).clamp(0.85, 1.2);
       return size * scale;
     }
 
     Widget photoWidget = avatar != null
-        ?
-    ClipOval(
+        ? ClipOval(
             child: Image.memory(
               avatar!,
-              height: 50,
-              width: 50,
+              height: 68,
+              width: 68,
               fit: BoxFit.cover,
               errorBuilder: (context, error, stackTrace) {
                 return CircleAvatar(
-                  radius: 25,
+                  radius: 34,
                   backgroundColor: isDark ? Colors.grey[700] : Colors.grey[300],
                   child: HugeIcon(
                     icon: HugeIcons.strokeRoundedUserCircle,
@@ -89,6 +90,7 @@ class ProfileHeaderCard extends StatelessWidget {
               children: [
                 Center(
                   child: Container(
+                    padding: const EdgeInsets.all(2),
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       border: Border.all(color: Colors.grey[200]!, width: 2),

@@ -1,9 +1,10 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:loading_animation_widget/loading_animation_widget.dart';
-import '../constants/constants.dart';
 
+/// Primary action button matching the reference app's login/submit button:
+/// 48px tall, 12px radius, flat black fill, grey disabled state, Manrope 14
+/// bold label, and the label replaced by an inline spinner while [isLoading].
 Widget buttonWidget({
   required VoidCallback onclick,
   required String title,
@@ -11,39 +12,49 @@ Widget buttonWidget({
   required bool isLoading,
   Color? color,
 }) {
-  return Container(
-    constraints: const BoxConstraints(
-      minWidth: 400,
-      maxWidth: 600,
-      minHeight: 45,
-    ),
-    child: TextButton(
-      onPressed: clickable ? onclick : () {},
-      style: TextButton.styleFrom(
-        backgroundColor: clickable ? Colors.black : Colors.black26,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        padding: const EdgeInsets.all(13),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(
-            title,
-            style: GoogleFonts.manrope(
-              color: Colors.white,
-              fontSize: 15,
-              fontWeight: FontWeight.w500,
+  return Builder(
+    builder: (context) {
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      return Container(
+        constraints: const BoxConstraints(
+          minWidth: 400,
+          maxWidth: 600,
+          minHeight: 48,
+        ),
+        child: ElevatedButton(
+          onPressed: (isLoading || !clickable) ? null : onclick,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: Colors.black,
+            foregroundColor: Colors.white,
+            disabledBackgroundColor: isDark
+                ? const Color(0xFF616161)
+                : const Color(0xFF9E9E9E),
+            disabledForegroundColor: Colors.white,
+            overlayColor: Colors.transparent,
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
             ),
           ),
-          SizedBox(width: 10),
-          isLoading
-              ? LoadingAnimationWidget.staggeredDotsWave(
-                  color: Colors.white,
-                  size: 20,
+          child: isLoading
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
                 )
-              : SizedBox(),
-        ],
-      ),
-    ),
+              : Text(
+                  title,
+                  style: GoogleFonts.manrope(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+        ),
+      );
+    },
   );
 }

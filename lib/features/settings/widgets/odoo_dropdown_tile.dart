@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:hugeicons/hugeicons.dart';
+import 'package:mobo_expenses/shared/widgets/loaders/app_loading.dart';
 
 class OdooDropdownTile extends StatelessWidget {
   final String title;
@@ -53,10 +54,16 @@ class OdooDropdownTile extends StatelessWidget {
           ];
 
     return ListTile(
-      leading: HugeIcon(
-        icon: icon,
-        color: isDark ? Colors.grey[400] : Colors.black,
-        size: 22,
+      leading: SizedBox(
+        width: 36,
+        height: 36,
+        child: Center(
+          child: HugeIcon(
+            icon: icon,
+            color: isDark ? Colors.grey[400] : Colors.black,
+            size: 20,
+          ),
+        ),
       ),
       title: Text(
         title,
@@ -94,13 +101,7 @@ class OdooDropdownTile extends StatelessWidget {
           ? const SizedBox(
               width: 140,
               height: 32,
-              child: Center(
-                child: SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              ),
+              child: Center(child: AppSpinner(size: 20)),
             )
           : SizedBox(
               width: MediaQuery.of(context).size.width * .35,
@@ -114,6 +115,7 @@ class OdooDropdownTile extends StatelessWidget {
                     : null,
                 onChanged: onChanged,
                 underline: const SizedBox(),
+                dropdownColor: isDark ? Colors.grey[850] : Colors.white,
                 selectedItemBuilder: (context) {
                   return effectiveOptions.map((option) {
                     final String displayText =

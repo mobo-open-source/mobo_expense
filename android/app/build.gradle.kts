@@ -7,14 +7,35 @@ plugins {
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("key.properties")
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+
+    // A key.properties that is incomplete, or still holds the FILL_IN_ values,
+    // must stop the build: carrying on would sign the release with the wrong
+    // key, or none, and the failure would only surface in Play Console.
+    val required = listOf("storePassword", "keyPassword", "keyAlias", "storeFile")
+    val unset = required.filter {
+        val value = keystoreProperties.getProperty(it)?.trim()
+        value.isNullOrEmpty() || value.startsWith("FILL_IN")
+    }
+    if (unset.isNotEmpty()) {
+        throw GradleException(
+            "android/key.properties is missing a value for: " +
+                unset.joinToString(", ") +
+                ". Fill it in, or delete the file to build with the debug key."
+        )
+    }
+    val keystoreFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+    if (!keystoreFile.exists()) {
+        throw GradleException(
+            "The keystore named in android/key.properties does not exist: $keystoreFile"
+        )
+    }
+}
 
 android {
-    val keystoreProperties = Properties().apply {
-        val keystorePropertiesFile = rootProject.projectDir.resolve("key.properties")
-        if (keystorePropertiesFile.exists()) {
-            load(FileInputStream(keystorePropertiesFile))
-        }
-    }
 
     namespace = "com.cybrosys.mobo_expenses"
     compileSdk = flutter.compileSdkVersion
@@ -41,7 +62,9 @@ android {
     }
 
     signingConfigs {
-        if (keystoreProperties.containsKey("keyAlias")) {
+        // Only defined when android/key.properties exists; without it the
+        // release config would have no storeFile and packaging fails.
+        if (keystorePropertiesFile.exists()) {
             create("release") {
                 keyAlias = keystoreProperties.getProperty("keyAlias")
                 keyPassword = keystoreProperties.getProperty("keyPassword")
@@ -53,9 +76,15 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            // Signed with the upload key from android/key.properties when that
+            // file exists; otherwise with the debug key, so a local
+            // `flutter build apk` still produces an installable APK. A debug-
+            // signed APK cannot be published to the Play Store.
+            signingConfig = if (keystorePropertiesFile.exists()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

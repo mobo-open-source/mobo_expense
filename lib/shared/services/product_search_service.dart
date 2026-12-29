@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import '../../core/services/odoo_session_manager.dart';
 
 /// Service for fetching products with pagination and search
@@ -33,7 +32,6 @@ class ProductSearchService {
         domain.add(['barcode', 'ilike', searchQuery]);
       }
 
-      if (kDebugMode) {}
 
       final result = await client.callKw({
         'model': 'product.product',
@@ -63,7 +61,6 @@ class ProductSearchService {
 
       final products = (result as List).cast<Map<String, dynamic>>();
 
-      if (kDebugMode) {}
 
       return products;
     } catch (e) {

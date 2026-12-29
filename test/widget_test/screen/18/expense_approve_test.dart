@@ -1,4 +1,4 @@
-import 'package:card_loading/card_loading.dart';
+import 'package:mobo_expenses/shared/widgets/loaders/app_shimmer.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobo_expenses/features/home/expense/expenses_screen.dart';
@@ -89,6 +89,6 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
     expect(find.byKey(const Key('ExpenseDetails screens')), findsOneWidget);
     expect(find.text('Expense Details'), findsOneWidget);
-    expect(find.byType(CardLoading), findsWidgets);
+    expect(find.byType(ShimmerBox), findsWidgets);
   });
 }

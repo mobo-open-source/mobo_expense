@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart' show TextFormField, MaterialApp, Key;
+import 'package:flutter/material.dart' show TextField, MaterialApp, Key;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobo_expenses/features/home/category/categories_screen.dart';
 import 'package:mobo_expenses/model/categories_full.dart';
@@ -81,7 +81,7 @@ void main() {
     expect(find.text("Category Information"), findsWidgets);
     expect(find.text("Name"), findsWidgets);
     expect(find.text("Category Name"), findsWidgets);
-    final fields = find.byType(TextFormField);
+    final fields = find.byType(TextField);
     expect(fields, findsWidgets);
     await tester.enterText(fields.at(0), 'Lunch');
     await tester.pump();

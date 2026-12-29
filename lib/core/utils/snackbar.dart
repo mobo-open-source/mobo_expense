@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:hugeicons/hugeicons.dart';
 
 import '../constants/constants.dart';
+import '../services/sign_out_scope.dart';
 
 void showSnackBar(
   BuildContext context,
@@ -11,6 +12,10 @@ void showSnackBar(
 
   Duration duration = const Duration(seconds: 3),
 }) {
+  // Every caller of this helper reports a failure, and a sign-out makes those
+  // failures expected — see [SignOutScope].
+  if (SignOutScope.isSigningOut) return;
+
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
       content: Row(
