@@ -71,7 +71,9 @@ void main() {
   });
 
   test("return true when api succeeds", () async {
-    when(() => mockCommonServices.addingCategory(any())).thenAnswer((_) async => true);
+    when(
+      () => mockCommonServices.addingCategory(any()),
+    ).thenAnswer((_) async => true);
     final result = await commonProvider.submitCategory(
       data: {"name": 'fake'},
       name: "fake",

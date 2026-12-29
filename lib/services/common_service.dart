@@ -1,9 +1,11 @@
 import 'package:mobo_expenses/model/categories_full.dart';
 import 'package:mobo_expenses/model/employee.dart';
 import 'package:mobo_expenses/model/expenseCategory.dart';
+import '../core/services/odoo_group_reader.dart';
 import '../core/services/odoo_session_manager.dart';
 import '../model/expense_model.dart';
 import '../model/tax_model.dart';
+import 'expense_services.dart';
 
 class CommonServices {
   ///fetch tax by company
@@ -68,6 +70,22 @@ class CommonServices {
         'kwargs': {
           'domain': [
             ['id', '=', id],
+          ],
+          // Named, not left to "every field": a product carries five image
+          // sizes plus avatars, which Odoo 20 serves as `{content, size}`
+          // dicts, and the optional fields it also returns (the re-invoice
+          // policy is `expense_policy` on 17–19 and `reinvoice_policy` on 20,
+          // and exists only with `sale`) are not read anywhere.
+          'fields': [
+            'id',
+            'name',
+            'default_code',
+            'description',
+            'lst_price',
+            'standard_price',
+            'supplier_taxes_id',
+            'categ_id',
+            'image_1920',
           ],
         },
       });
@@ -171,25 +189,27 @@ class CommonServices {
   }
 
   ///fetch search employee
-  getSearchEmployee({int limit = 3, int offset = 0, String typed = ''}) async {
+  /// [limit] is what the pickers show at once. Three was enough to make the
+  /// filter's employee list look broken — it is a picker, not a preview.
+  getSearchEmployee({int limit = 20, int offset = 0, String typed = ''}) async {
     try {
       final companyId = await OdooSessionManager.getSelectedCompanyId();
-      final domain = typed == ''
-          ? [
-              [
-                'company_id',
-                'in',
-                [companyId, false],
-              ],
-            ]
-          : [
-              [
-                'company_id',
-                'in',
-                [companyId, false],
-              ],
-              ['name', 'ilike', typed],
-            ];
+      // Every company the user has ticked in the company switcher, not just
+      // the primary one: with several enabled, their employees are all
+      // selectable. Falls back to the primary company alone, and to no company
+      // filter when none is known (`in [null, false]` would match nothing but
+      // company-less employees).
+      final allowed = await OdooSessionManager.getSelectedAllowedCompanyIds();
+      final companyIds = <int>{if (companyId != null) companyId, ...allowed};
+      final domain = <dynamic>[
+        if (companyIds.isNotEmpty)
+          [
+            'company_id',
+            'in',
+            [...companyIds, false],
+          ],
+        if (typed.isNotEmpty) ['name', 'ilike', typed],
+      ];
 
       var res = await OdooSessionManager.callKwWithCompany({
         'model': 'hr.employee',
@@ -197,7 +217,13 @@ class CommonServices {
         'args': [],
         'kwargs': {
           'domain': domain,
-          'fields': ['name', 'id', 'work_phone', 'image_1920'],
+          'fields': [
+            'name',
+            'id',
+            'company_id',
+            'work_phone',
+            'image_1920',
+          ],
           'limit': limit,
           'offset': offset,
         },
@@ -208,38 +234,27 @@ class CommonServices {
       final empl = data.map((data) => Employee.fromJson(data)).toList();
 
       return empl;
-    } catch (e) {}
+    } catch (_) {
+      return <Employee>[];
+    }
   }
 
   /// filtering
   filtering(List<dynamic> domain) async {
     try {
+      final session = await OdooSessionManager.getCurrentSession();
       var res = await OdooSessionManager.callKwWithCompany({
         'model': 'hr.expense',
         'method': 'search_read',
         'args': [],
         'kwargs': {
           'domain': domain,
-          'fields': [
-            'employee_id',
-            'description',
-            'name',
-            'date',
-            'product_id',
-            "payment_mode",
-            "activity_ids",
-            "company_id",
-            "total_amount",
-            "state",
-            "department_id",
-            'manager_id',
-            'tax_amount',
-            'tax_ids',
-            'untaxed_amount',
-            'manager_id',
-            'message_main_attachment_id',
-            'split_expense_origin_id',
-          ],
+          // department_id, manager_id, untaxed_amount and
+          // split_expense_origin_id exist only on Odoo 19; naming them on 17
+          // or 18 fails the whole read.
+          'fields': ExpenseServices.expenseFields(
+            isOdoo19OrLater: session?.isOdooAtLeast(19) ?? false,
+          ),
         },
       });
 
@@ -315,7 +330,10 @@ class CommonServices {
   }
 
   ///groupByServices
-
+  ///
+  /// [fields] are the fields to sum. The call itself is made by
+  /// [OdooGroupReader], because 17/18, 19 and 20 each answer a different
+  /// group-by API; what comes back is one `read_group`-shaped row per group.
   readGroupCommon({
     required List domain,
     required List<String> fields,
@@ -323,19 +341,12 @@ class CommonServices {
     Map<String, dynamic>? context,
   }) async {
     try {
-      final result = await OdooSessionManager.callKwWithCompany({
-        'model': 'hr.expense',
-        'method': 'read_group',
-        'args': [],
-        'kwargs': {
-          'domain': domain,
-          'fields': fields,
-          'groupby': groupBy,
-          'context': context ?? {},
-        },
-      });
-
-      return result as List;
+      return await OdooGroupReader.read(
+        domain: domain,
+        groupBy: groupBy,
+        sums: fields,
+        context: context,
+      );
     } catch (e) {
       rethrow;
     }

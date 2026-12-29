@@ -126,10 +126,10 @@ void main() {
         ),
       ];
       when(() => expenseProvider.loadedExpense).thenReturn(fakeExpenses);
-    when(() => expenseProvider.expenses).thenReturn(fakeExpenses);
+      when(() => expenseProvider.expenses).thenReturn(fakeExpenses);
       when(() => expenseProvider.isLoading).thenReturn(false);
-    when(() => expenseProvider.isInitialLoading).thenReturn(false);
-    when(() => expenseProvider.odooVersion).thenReturn('19');
+      when(() => expenseProvider.isInitialLoading).thenReturn(false);
+      when(() => expenseProvider.odooVersion).thenReturn('19');
       when(() => expenseProvider.odooVersion).thenReturn('18');
       when(
         () => expenseProvider.buttonAction(any(), any(), any()),

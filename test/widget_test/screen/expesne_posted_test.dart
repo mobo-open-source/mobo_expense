@@ -41,6 +41,7 @@ void main() {
       () => expenseProvider.gettingSearchedExpense(
         any(),
         admin: any(named: 'admin'),
+        filter: any(named: 'filter'),
         reset: any(named: 'reset'),
       ),
     ).thenAnswer((_) async {});
@@ -104,7 +105,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 5));
     expect(find.text("Reset"), findsOneWidget);
-    expect(find.text("Delete"), findsOneWidget);
+    // Odoo refuses to delete an expense from this state
+    // (`hr.expense._unlink_except_approved`), so the menu must not offer it.
+    expect(find.text("Delete"), findsNothing);
   });
 
   testWidgets(

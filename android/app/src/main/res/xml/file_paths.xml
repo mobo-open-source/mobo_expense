@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Only the public Downloads directory is shared. Reports are saved there on
+  every Android version; on API 28 and below they are handed to a viewer app
+  through this provider, since a raw file:// URI is rejected from API 24 on.
+-->
+<paths>
+    <external-path name="downloads" path="Download/" />
+</paths>

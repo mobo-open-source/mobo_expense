@@ -73,14 +73,18 @@ void main() {
 
   test("split expesne gettting List of wizard id", () async {
     when(() => mockServices.splitExpense(any())).thenAnswer(
-      (_) async => [
-        SplitExpense(
-          id: 1,
-          name: "expense",
-          totalAmountCurrency: 12.0,
-          wizardId: 3,
-        ),
-      ],
+      (_) async => SplitWizardSession(
+        wizardId: 3,
+        originalAmount: 24.0,
+        lines: [
+          SplitExpense(
+            id: 1,
+            name: "expense",
+            totalAmountCurrency: 12.0,
+            wizardId: 3,
+          ),
+        ],
+      ),
     );
     await provider.splitExpense(1);
     expect(provider.splitExpenseList.length, 1);

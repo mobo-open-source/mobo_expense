@@ -18,6 +18,7 @@ void main() {
     registerFallbackValue(FakeBuildContext());
     when(() => commonProvider.isLoading).thenReturn(false);
     when(() => commonProvider.productCategoryLoading).thenReturn(false);
+    when(() => commonProvider.productCategory).thenReturn([]);
     when(() => commonProvider.isLoading).thenReturn(false);
     when(() => commonProvider.canGoPrevious).thenReturn(false);
     when(() => commonProvider.canGoNext).thenReturn(false);

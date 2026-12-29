@@ -69,7 +69,7 @@ class CompanyProvider extends ChangeNotifier {
     notifyListeners();
     try {
       final session = await OdooSessionManager.getCurrentSession();
-      if (session == null || session.userId == null) {
+      if (session == null) {
         /// No session -> show local cache if available
         _companies = [];
         _selectedCompanyId = null;
@@ -97,7 +97,8 @@ class CompanyProvider extends ChangeNotifier {
           final raw = row['company_ids'] as List;
           companyIds = raw.whereType<int>().toList();
         }
-        if (row['company_id'] is List && (row['company_id'] as List).isNotEmpty) {
+        if (row['company_id'] is List &&
+            (row['company_id'] as List).isNotEmpty) {
           currentCompanyId = (row['company_id'] as List).first as int?;
         }
       }
@@ -213,7 +214,7 @@ class CompanyProvider extends ChangeNotifier {
       /// Try to apply pending switch online (best effort)
       if (pendingId != null && companyIds.contains(pendingId)) {
         try {
-          await _applyCompanyOnServer(session.userId!, pendingId);
+          await _applyCompanyOnServer(session.userId, pendingId);
           await OdooSessionManager.refreshSession();
           await OdooSessionManager.restoreSession(companyId: pendingId);
           await prefs.remove('pending_company_id');
@@ -222,7 +223,7 @@ class CompanyProvider extends ChangeNotifier {
           currentCompanyId != desiredId &&
           companyIds.contains(desiredId)) {
         try {
-          await _applyCompanyOnServer(session.userId!, desiredId);
+          await _applyCompanyOnServer(session.userId, desiredId);
           await OdooSessionManager.refreshSession();
           await OdooSessionManager.restoreSession(companyId: desiredId);
         } catch (_) {}
@@ -274,7 +275,7 @@ class CompanyProvider extends ChangeNotifier {
       _error = null;
       notifyListeners();
       final session = await OdooSessionManager.getCurrentSession();
-      if (session == null || session.userId == null) {
+      if (session == null) {
         /// Persist as pending and as selected for local context injection
         final prefs = await SharedPreferences.getInstance();
         await prefs.setInt('selected_company_id', companyId);
@@ -297,7 +298,7 @@ class CompanyProvider extends ChangeNotifier {
       }
 
       try {
-        await _applyCompanyOnServer(session.userId!, companyId);
+        await _applyCompanyOnServer(session.userId, companyId);
 
         /// After server write, refresh and restore the session to bind company context
         await OdooSessionManager.refreshSession();

@@ -54,7 +54,7 @@ Mobo Expenses is built using modern technologies to ensure reliability and perfo
 
 ## Supported Odoo Versions
 
-- Tested on Odoo **17, 18, and 19** — Community & Enterprise
+- Tested and Verified on Odoo **17, 18, 19 and 20** — Community & Enterprise
 
 ##  Platform Support
 

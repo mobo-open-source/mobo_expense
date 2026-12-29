@@ -1,17 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:flutter_snake_navigationbar/flutter_snake_navigationbar.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:hugeicons/hugeicons.dart';
 import 'package:mobo_expenses/features/home/report/report_screen.dart';
 import 'package:mobo_expenses/provider/bottom_nav_provider.dart';
 import 'package:mobo_expenses/provider/common_provider.dart';
 import 'package:mobo_expenses/provider/expense_provider.dart';
 import 'package:provider/provider.dart';
-import 'package:shimmer/shimmer.dart';
+import 'package:mobo_expenses/shared/widgets/loaders/app_shimmer.dart';
 
 import '../../core/constants/constants.dart';
 import '../../core/routing/page_transition.dart';
 import '../../core/services/connectivity_service.dart';
+import '../../core/services/database_expiry_guard.dart';
 import '../../core/services/odoo_session_manager.dart';
 import '../../core/widgets/floating_add_expense.dart';
 import '../../core/widgets/floating_button_widget.dart';
@@ -25,6 +26,8 @@ import 'approval_screen.dart';
 import 'category/categories_screen.dart';
 import 'dashboard_screen.dart';
 import 'expense/expenses_screen.dart';
+import 'widget/home_bottom_bar.dart';
+import '../../shared/widgets/dialogs/app_update_alert.dart';
 
 class HomeScreen extends StatefulWidget {
   final bool isTest;
@@ -36,22 +39,30 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+  /// Tabs the user has actually switched to at least once.
+  ///
+  /// Paired with the `IndexedStack` below: a tab only starts building (and
+  /// firing its own `initState` fetch) the first time it is visited, then
+  /// stays mounted for the rest of the session. Building every tab up front
+  /// — the simplest fix for state loss on tab switch — would fire all five
+  /// admin tabs' initial network calls simultaneously the moment Home
+  /// appears, not just the one actually on screen.
+  final Set<int> _visitedTabIndices = {0};
+
   @override
   void initState() {
-    // TODO: implement initState
     super.initState();
 
-
-
     if (widget.isTest == false) {
+      // Without this, `didChangeAppLifecycleState` below is never called.
+      WidgetsBinding.instance.addObserver(this);
+
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           context.read<CompanyProvider>().initialize();
           context.read<ProfileProvider>().fetchUserProfile();
-
         }
       });
-
 
       OdooSessionManager.getCurrentSession().then((session) {
         ConnectivityService.instance.setCurrentServerUrl(session?.serverUrl);
@@ -63,8 +74,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       });
     }
   }
-
-
 
   bool _isLoadingSession = true;
 
@@ -119,8 +128,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _validateSession();
 
+      // The session may have been ended in Odoo while the app was away
+      // (Preferences → Devices → Log out); land on login now rather than at
+      // the next refresh.
+      unawaited(OdooSessionManager.verifySession());
+
+      // Not awaited: it makes a server round trip, and resume must not wait on
+      // it. It guards itself against overlapping and repeated resumes.
+      unawaited(DatabaseExpiryGuard.enforce());
+
       if (mounted) {
-        context.read<ProfileProvider>().fetchUserProfile(forceRefresh: true);
+        context.read<ProfileProvider>().fetchUserProfile();
       }
     }
 
@@ -132,70 +150,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final userProvider = context.watch<UserProvider>();
     final bottom = context.watch<BottomNavProvider>();
 
-    final List<BottomNavigationBarItem> bottomNavAdmin = [
-      BottomNavigationBarItem(
-        icon: HugeIcon(
-          icon: HugeIcons.strokeRoundedDashboardSquare02,
-          size: 23,
-        ),
-        label: 'Dashboard',
-      ),
-      BottomNavigationBarItem(
-        icon: HugeIcon(icon: HugeIcons.strokeRoundedInvoice03, size: 23),
-        label: 'Expense',
-      ),
-      BottomNavigationBarItem(
-        icon: HugeIcon(
-          icon: HugeIcons.strokeRoundedValidationApproval,
-          size: 23,
-        ),
-        label: 'Approval',
-      ),
-
-      BottomNavigationBarItem(
-        icon: HugeIcon(icon: HugeIcons.strokeRoundedPackage, size: 23),
-        label: 'Category',
-      ),
-      BottomNavigationBarItem(
-        icon: HugeIcon(icon: HugeIcons.strokeRoundedAnalytics01, size: 23),
-        label: 'Report',
-      ),
-    ];
-    final List<BottomNavigationBarItem> bottomNavUser = [
-      BottomNavigationBarItem(
-        icon: HugeIcon(
-          icon: HugeIcons.strokeRoundedDashboardSquare02,
-          size: 23,
-        ),
-        label: 'Dashboard',
-      ),
-      BottomNavigationBarItem(
-        icon: HugeIcon(icon: HugeIcons.strokeRoundedInvoice03, size: 23),
-        label: 'Expense',
-      ),
-
-      BottomNavigationBarItem(
-        icon: HugeIcon(icon: HugeIcons.strokeRoundedAnalytics01, size: 23),
-        label: 'Report',
-      ),
-    ];
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return Scaffold(
+    final page = Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
         backgroundColor: isDark ? Colors.grey[900] : MoboColor.white,
 
         title: userProvider.isAdmin
             ? Text(
-                _title[bottom.index],
+                _title[bottom.index.clamp(0, _title.length - 1)],
                 style: Theme.of(context).textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w600,
                   color: isDark ? Colors.white : Colors.black87,
                 ),
               )
             : Text(
-                _titleUser[bottom.index],
+                _titleUser[bottom.index.clamp(0, _titleUser.length - 1)],
                 style: Theme.of(context).textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w600,
                   color: isDark ? Colors.white : Colors.black87,
@@ -207,9 +178,34 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
       body: Consumer<BottomNavProvider>(
         builder: (context, bottomNavProvider, child) {
-          return userProvider.isAdmin
-              ? _screens.elementAt(bottomNavProvider.index)
-              : _screensUser.elementAt(bottomNavProvider.index);
+          // A user has three tabs where an administrator has five, so the
+          // index is clamped to the set actually being shown: a role that
+          // resolves to "user" while a later tab is selected — an account
+          // switch, or rights withdrawn on the server — must fall back to a
+          // real tab rather than read past the end of the list.
+          final screens = userProvider.isAdmin ? _screens : _screensUser;
+          final index = bottomNavProvider.index.clamp(0, screens.length - 1);
+          _visitedTabIndices.add(index);
+
+          // An IndexedStack, not a plain `screens[index]` swap: the previous
+          // version only ever mounted one tab's Element at a time, so
+          // switching away and back replaced it with a brand new one —
+          // `initState` ran again and each screen's `isInitialLoading`/
+          // `isLoading` flag reset to true, showing its shimmer skeleton on
+          // every single revisit rather than only the first one. Every
+          // visited tab now stays mounted (state, scroll position and
+          // already-loaded data intact) beneath whichever one is on screen;
+          // an unvisited one is a cheap placeholder until the user actually
+          // taps it, so tabs the user never opens never fetch their data.
+          return IndexedStack(
+            index: index,
+            children: [
+              for (var i = 0; i < screens.length; i++)
+                _visitedTabIndices.contains(i)
+                    ? screens[i]
+                    : const SizedBox.shrink(),
+            ],
+          );
         },
       ),
 
@@ -219,34 +215,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           : gettingFloatingAction(bottom.index, isAdmin: userProvider.isAdmin),
 
       bottomNavigationBar: Consumer<BottomNavProvider>(
-        builder: (context, bottomProvider, child) {
-          return SnakeNavigationBar.color(
-            backgroundColor: isDark ? Colors.grey[900] : Colors.white,
-            elevation: 2,
-
-            unselectedItemColor: isDark ? Colors.white : Colors.grey[800],
-            selectedItemColor: isDark ? Colors.white : MoboColor.redColor,
-            snakeViewColor: MoboColor.redColor,
-            showSelectedLabels: true,
-            currentIndex: bottomProvider.index,
-            showUnselectedLabels: true,
-            onTap: (index) => bottomProvider.changeIndex(index),
-            snakeShape: SnakeShape.indicator,
-            selectedLabelStyle: GoogleFonts.montserrat(
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-            ),
-            unselectedLabelStyle: GoogleFonts.montserrat(
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-              color: Colors.black,
-            ),
-
-            items: userProvider.isAdmin ? bottomNavAdmin : bottomNavUser,
-          );
-        },
+        builder: (context, bottomProvider, child) => HomeBottomBar(
+          isAdmin: userProvider.isAdmin,
+          currentIndex: bottomProvider.index,
+          onTap: bottomProvider.changeIndex,
+        ),
       ),
     );
+
+    // The store check starts timers and network calls a widget test cannot let
+    // run, so the update prompt is left out under `isTest`.
+    return widget.isTest ? page : AppUpdateAlert(child: page);
   }
 
   List<Widget> _buildProfileActions(BuildContext context) {
@@ -276,7 +255,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             await expense.getExpenses(context, userProvider.isAdmin);
             expense.initialExpense();
 
-            await expense.loadExpenses(reset: true);
+            await expense.loadExpenses(
+              reset: true,
+              admin: userProvider.isAdmin,
+            );
 
             await expense.loadExpensesApproval(
               isApproved: true,
@@ -294,11 +276,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             await commonProvider.getCategoryReport();
             final session = await OdooSessionManager.getCurrentSession();
 
-            final version = session!.odooSession.serverVersion;
+            // Compared on the major alone: an exact `== '19'` match only ever
+            // held for a session saved by a password login, and silently
+            // stopped holding once the session was refreshed and the version
+            // came back as "19.0".
+            final isOdoo19OrLater = session?.isOdooAtLeast(19) ?? false;
             if (userProvider.isAdmin) {
               await commonProvider.getCompanyMonthlyExpense();
               await commonProvider.getCompanyWiseCategories();
-              if (version == '19')
+              if (isOdoo19OrLater)
                 await commonProvider.getCompanyWiseDepartment();
               await commonProvider.getCompanyEmployees();
             }
@@ -309,15 +295,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 provider.selectedCompany?['name']?.toString() ?? 'company';
 
             /// Refresh profile data
-            await context.read<ProfileProvider>().fetchUserProfile(
-              forceRefresh: true,
-            );
+            await context.read<ProfileProvider>().fetchUserProfile();
 
             /// Show success message
             CustomSnackbar.showSuccess(context, 'Switched to $companyName');
           } catch (e) {
           } finally {
             expense.changeLoading(false);
+            // `reset()` above puts the provider back into its first-load
+            // state, and the dashboard's own initial load runs once from
+            // initState — it cannot run again while the screen stays mounted.
+            // Without clearing the flag here the dashboard skeleton never went
+            // away after a company change.
+            expense.setInitialLoading(false);
+            expense.markInitialLoaded();
           }
         },
       ),
@@ -330,24 +321,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             icon: AnimatedSwitcher(
               duration: const Duration(milliseconds: 200),
               child: isLoading
-                  ? SizedBox(
-                      key: const ValueKey('avatar_loading'),
-                      width: 32,
-                      height: 32,
-                      child: Shimmer.fromColors(
-                        baseColor: isDark
-                            ? Colors.grey[700]!
-                            : Colors.grey[300]!,
-                        highlightColor: isDark
-                            ? Colors.grey[600]!
-                            : Colors.grey[200]!,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: isDark ? Colors.grey[800] : Colors.white,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      ),
+                  ? const SizedBox(
+                      key: ValueKey('avatar_loading'),
+                      width: 30,
+                      height: 30,
+                      child: ShimmerCircle(size: 30),
                     )
                   : (userAvatar != null
                         ? ClipOval(
@@ -393,9 +371,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ).then((_) {
                 /// Refresh profile data after returning from profile screen
                 if (mounted) {
-                  context.read<ProfileProvider>().fetchUserProfile(
-                    forceRefresh: true,
-                  );
+                  context.read<ProfileProvider>().fetchUserProfile();
                 }
               });
             },

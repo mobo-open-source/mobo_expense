@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:hugeicons/hugeicons.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import '../../../core/services/biometric_service.dart';
+import 'package:mobo_expenses/shared/widgets/loaders/app_loading.dart';
 
 /// App lock screen that prompts for biometric authentication
 /// Displayed when app is locked and biometric authentication is enabled
@@ -11,6 +12,11 @@ class AppLockScreen extends StatefulWidget {
   final VoidCallback? onAuthenticationSuccess;
 
   const AppLockScreen({super.key, this.onAuthenticationSuccess});
+
+  static int _mounted = 0;
+
+  /// Whether a lock screen is up, so that a second one is not laid over it.
+  static bool get isShowing => _mounted > 0;
 
   @override
   State<AppLockScreen> createState() => _AppLockScreenState();
@@ -24,11 +30,18 @@ class _AppLockScreenState extends State<AppLockScreen> {
   @override
   void initState() {
     super.initState();
+    AppLockScreen._mounted++;
 
     /// Authenticate immediately when screen loads
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _performAuthentication();
     });
+  }
+
+  @override
+  void dispose() {
+    AppLockScreen._mounted--;
+    super.dispose();
   }
 
   Future<void> _performAuthentication() async {
@@ -40,16 +53,14 @@ class _AppLockScreenState extends State<AppLockScreen> {
     });
 
     try {
-      /// Check if biometric is available first
-      final isAvailable = await BiometricService.isBiometricAvailable();
-      if (!isAvailable) {
+      /// If the phone has no screen lock any more, authentication can never
+      /// succeed, so turn the app lock off and let the user in.
+      final canAuthenticate = await BiometricService.canAuthenticate();
+      if (!canAuthenticate) {
+        await BiometricService.setBiometricEnabled(false);
         if (mounted) {
-          setState(() {
-            _isAuthenticating = false;
-            _authenticationFailed = true;
-            _errorMessage =
-                'Biometric authentication is not available on this device. Please disable biometric lock in settings.';
-          });
+          setState(() => _isAuthenticating = false);
+          widget.onAuthenticationSuccess?.call();
         }
         return;
       }
@@ -227,14 +238,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
   Widget _buildAuthenticatingDisplay() {
     return Column(
       children: [
-        const SizedBox(
-          width: 32,
-          height: 32,
-          child: CircularProgressIndicator(
-            strokeWidth: 3,
-            valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-          ),
-        ),
+        const AppSpinner(size: 32, color: Colors.white),
         const SizedBox(height: 16),
         Text(
           'Authenticating...',

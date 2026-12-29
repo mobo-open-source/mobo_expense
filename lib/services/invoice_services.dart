@@ -1,8 +1,9 @@
-import 'dart:io';
+import 'dart:typed_data';
+
 import 'package:http/http.dart' as http;
-import 'package:path_provider/path_provider.dart';
 
 import '../core/services/odoo_session_manager.dart';
+import '../core/utils/odoo_compat.dart';
 
 class InvoiceServices {
   ///checking is it pdf
@@ -19,8 +20,10 @@ class InvoiceServices {
     /// F
   }
 
-  ///download invoice
-  Future<File> downloadInvoice(int moveId) async {
+  /// Fetches the invoice PDF. Returning bytes rather than a file leaves it to
+  /// the caller to decide where it is saved; writing it into app-private
+  /// storage here put it somewhere the user could never reach.
+  Future<Uint8List> downloadInvoice(int moveId) async {
     const int maxRetry = 3;
     const timeout = Duration(minutes: 5);
 
@@ -53,20 +56,48 @@ class InvoiceServices {
         }
       }
 
-      if (response == null) {
+      // Checked again after the loop: the retries break on the first good
+      // response, so reaching here without one means every attempt came back
+      // as something other than a PDF — usually an Odoo error page. Writing
+      // those bytes out would have produced a file that opens as garbage.
+      if (response == null ||
+          response.statusCode != 200 ||
+          !_isPdf(response.bodyBytes)) {
         throw Exception('Failed to download invoice PDF');
       }
 
-      final directory = await getApplicationDocumentsDirectory();
-      final filePath = '${directory.path}/Invoice_$moveId.pdf';
-
-      final file = File(filePath);
-      await file.writeAsBytes(response.bodyBytes);
-
-      return file;
+      return response.bodyBytes;
     } catch (e) {
       rethrow;
     }
+  }
+
+  /// The `hr.expense` method that opens what an expense was booked as.
+  ///
+  /// Odoo 19 answers both cases from `action_open_account_move`, choosing the
+  /// journal entry or the payment by the expense's `payment_mode`. Odoo 20 only
+  /// ever opens the entry from it, and the payment of a company-paid expense
+  /// has its own `action_open_account_payment` — so on 20 the mode has to be
+  /// read first to know which to ask.
+  Future<String> _openerFor(int expenseId) async {
+    final compat = await OdooCompat.current();
+    if (!compat.opensPaymentSeparately) return 'action_open_account_move';
+
+    final rows = await OdooSessionManager.callKwWithCompany({
+      'model': 'hr.expense',
+      'method': 'read',
+      'args': [
+        [expenseId],
+        ['payment_mode'],
+      ],
+      'kwargs': {},
+    });
+    final mode = (rows is List && rows.isNotEmpty && rows.first is Map)
+        ? (rows.first as Map)['payment_mode']
+        : null;
+    return mode == 'own_account'
+        ? 'action_open_account_move'
+        : 'action_open_account_payment';
   }
 
   /// get invoice
@@ -74,7 +105,7 @@ class InvoiceServices {
     try {
       final action = await OdooSessionManager.callKwWithCompany({
         'model': 'hr.expense',
-        'method': 'action_open_account_move',
+        'method': await _openerFor(id),
         'args': [
           [id],
         ],
@@ -103,11 +134,36 @@ class InvoiceServices {
               'date',
               'journal_id',
               'partner_id',
+              'currency_id',
             ],
           },
         });
 
-        return result as List<dynamic>;
+        final payments = result as List<dynamic>;
+
+        // Resolve the payment's own currency symbol so the slip doesn't
+        // fall back to a hardcoded one.
+        if (payments.isNotEmpty &&
+            payments[0] is Map &&
+            payments[0]['currency_id'] is List) {
+          try {
+            final cur = await OdooSessionManager.callKwWithCompany({
+              'model': 'res.currency',
+              'method': 'read',
+              'args': [
+                [payments[0]['currency_id'][0]],
+              ],
+              'kwargs': {
+                'fields': ['symbol'],
+              },
+            });
+            if (cur is List && cur.isNotEmpty && cur[0]['symbol'] is String) {
+              payments[0]['currency_symbol'] = cur[0]['symbol'];
+            }
+          } catch (_) {}
+        }
+
+        return payments;
       }
 
       /// Case 2: Invoice (account.move)
@@ -134,6 +190,7 @@ class InvoiceServices {
             'amount_untaxed',
             'amount_tax',
             'amount_total',
+            'currency_id',
           ],
         ],
         'kwargs': {},

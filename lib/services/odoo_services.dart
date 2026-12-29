@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:mobo_expenses/sharedpreferences/shared_pref.dart';
 import 'package:odoo_rpc/odoo_rpc.dart';
 
+import '../core/network/odoo_http_client.dart';
 import '../core/services/odoo_session_manager.dart';
 
 class OdooServices {
@@ -10,7 +11,7 @@ class OdooServices {
   OdooSession? session;
 
   addUrl(String baseUrl) {
-    client = OdooClient(baseUrl);
+    client = buildOdooClient(baseUrl);
   }
 
   /// fetch the databse from server
@@ -42,7 +43,7 @@ class OdooServices {
       final map = jsonDecode(json) as Map<String, dynamic>;
       final restoredSession = OdooSession.fromJson(map);
 
-      final client = OdooClient(baseUrl, sessionId: restoredSession);
+      final client = buildOdooClient(baseUrl, sessionId: restoredSession);
       return client;
     } on OdooException catch (e) {
       return null;

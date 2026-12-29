@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../core/utils/odoo_binary.dart';
+
 class CategoriesFullModel {
   final int id;
   final String name;
@@ -62,7 +64,7 @@ class CategoriesFullModel {
       /// CATEGORY (Many2one)
       categId: categ is List ? categ[0] as int : null,
       categName: categ is List ? categ[1] as String : null,
-      image1920: json['image_1920'] != false ? json['image_1920'] : null,
+      image1920: OdooBinary.base64Of(json['image_1920']),
     );
   }
 

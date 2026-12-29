@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+/// Dark-mode field / panel surface (the reference's AppColors.searchDark).
+const Color _searchDark = Color(0xFF2A2A2A);
+
 class OverlayDropdownOption<T> {
   final T value;
   final String label;
@@ -81,7 +84,7 @@ class _OverlayDropdownFieldState<T> extends State<OverlayDropdownField<T>> {
               offset: const Offset(0, 58),
               child: Material(
                 elevation: 12.0,
-                color: isDark ? const Color(0xFF2A2A2A) : Colors.white,
+                color: isDark ? _searchDark : Colors.white,
                 borderRadius: BorderRadius.circular(12),
                 shadowColor: Colors.black.withOpacity(0.2),
                 child: Container(
@@ -210,9 +213,7 @@ class _OverlayDropdownFieldState<T> extends State<OverlayDropdownField<T>> {
                       ),
                     ),
                     filled: true,
-                    fillColor: isDark
-                        ? const Color(0xFF2A2A2A)
-                        : const Color(0xffF8FAFB),
+                    fillColor: isDark ? _searchDark : const Color(0xffF8FAFB),
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 16,
                       vertical: 14,
@@ -246,7 +247,9 @@ class _OverlayDropdownFieldState<T> extends State<OverlayDropdownField<T>> {
                             ? Icons.keyboard_arrow_down
                             : Icons.keyboard_arrow_up,
                         size: 20,
-                        color: widget.enabled ? Colors.black54 : Colors.black26,
+                        color: widget.enabled
+                            ? (isDark ? Colors.white54 : Colors.black54)
+                            : (isDark ? Colors.white24 : Colors.black26),
                       ),
                     ],
                   ),

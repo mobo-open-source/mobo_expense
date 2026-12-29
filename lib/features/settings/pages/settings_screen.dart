@@ -13,6 +13,8 @@ import '../widgets/switch_tile.dart';
 import '../widgets/odoo_dropdown_tile.dart';
 import '../../../shared/widgets/action_tile.dart';
 import '../../../core/services/odoo_session_manager.dart';
+import '../../../core/services/odoo_server_database.dart';
+import '../../../core/services/sign_out_scope.dart';
 import '../../../core/services/biometric_context_service.dart';
 import '../../../shared/widgets/snackbars/custom_snackbar.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -22,6 +24,7 @@ import '../../../shared/widgets/dialogs/common_dialog.dart';
 /// Import all providers for cache clearing
 
 import '../../profile/providers/profile_provider.dart';
+import '../../../core/constants/constants.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -152,7 +155,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ElevatedButton(
                   onPressed: () => Navigator.of(ctx).pop(true),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.orange[700],
+                    // The app's button colour, like every other confirm.
+                    backgroundColor: MoboColor.redColor,
+                    foregroundColor: Colors.white,
                   ),
                   child: const Text('Clear Cache'),
                 ),
@@ -192,6 +197,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _performLogout(BuildContext context) async {
+    // Opened before the dialog and the delay below, so failures from screens
+    // behind it are already muted when the session starts going.
+    SignOutScope.begin();
+
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -264,7 +273,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
       /// Clear all preferences
       final prefs = await SharedPreferences.getInstance();
-      await prefs.clear();
+      await OdooServerDatabase.clearPreferencesKeepingDatabases(prefs);
 
       /// Finish autofill context
       await Future.delayed(const Duration(milliseconds: 100));
@@ -290,6 +299,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         });
       }
     } catch (e) {
+      // The user is still signed in, so this failure is the one worth showing.
+      SignOutScope.end();
       if (context.mounted) {
         Navigator.of(context).pop();
 

@@ -1,4 +1,4 @@
-import 'package:card_loading/card_loading.dart';
+import 'package:mobo_expenses/shared/widgets/loaders/app_shimmer.dart';
 import 'package:flutter/material.dart';
 
 import '../constants/constants.dart';
@@ -36,7 +36,7 @@ class CommonResultPanel<T> extends StatelessWidget {
         SizedBox(
           height: height,
           child: isLoading
-              ? (loadingBuilder ?? _defaultLoading())
+              ? (loadingBuilder ?? _defaultLoading(context))
               : (items.isEmpty
                     ? (emptyBuilder ?? _defaultEmpty())
                     : _buildList()),
@@ -59,16 +59,42 @@ class CommonResultPanel<T> extends StatelessWidget {
     );
   }
 
-  Widget _defaultLoading() {
-    return ListView(
-      padding: padding,
-      children: List.generate(
-        3,
-        (_) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 5),
-          child: CardLoading(
+  Widget _defaultLoading(BuildContext context) {
+    final colors = AppShimmerColors.of(context);
+    return AppShimmer(
+      child: ListView(
+        physics: const NeverScrollableScrollPhysics(),
+        padding: padding,
+        children: List.generate(
+          3,
+          (_) => Container(
             height: 75,
-            borderRadius: BorderRadius.circular(MoboRadius.card),
+            margin: const EdgeInsets.symmetric(vertical: 5),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              color: colors.surface,
+              borderRadius: BorderRadius.circular(MoboRadius.card),
+              border: Border.all(color: colors.border),
+            ),
+            child: const Row(
+              children: [
+                ShimmerCircle(size: 40),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ShimmerLine(height: 14),
+                      SizedBox(height: 8),
+                      ShimmerLine(width: 120, height: 11),
+                    ],
+                  ),
+                ),
+                SizedBox(width: 12),
+                ShimmerLine(width: 56, height: 14),
+              ],
+            ),
           ),
         ),
       ),

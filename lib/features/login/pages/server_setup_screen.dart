@@ -5,12 +5,24 @@ import 'package:provider/provider.dart';
 import '../providers/login_provider.dart';
 import 'credentials_screen.dart';
 import '../../../core/routing/page_transition.dart';
+import '../../../core/services/expense_access_service.dart';
+import '../../../shared/widgets/snackbars/custom_snackbar.dart';
 import 'login_layout.dart';
 
 class ServerSetupScreen extends StatefulWidget {
   final bool isAddingAccount;
 
-  const ServerSetupScreen({super.key, this.isAddingAccount = false});
+  /// Prefills the server and database, so adding a second account on the
+  /// server already in use doesn't mean retyping both.
+  final String? initialUrl;
+  final String? initialDatabase;
+
+  const ServerSetupScreen({
+    super.key,
+    this.isAddingAccount = false,
+    this.initialUrl,
+    this.initialDatabase,
+  });
 
   @override
   State<ServerSetupScreen> createState() => _ServerSetupScreenState();
@@ -49,6 +61,24 @@ class _ServerSetupScreenState extends State<ServerSetupScreen>
     _databaseFadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(parent: _databaseFadeController, curve: Curves.easeInOut),
     );
+
+    // Explains why the user is looking at the login screen again when an
+    // already-active session was signed out by the access check on resume.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final signOutMessage =
+          ExpenseAccessService.consumePendingSignOutMessage();
+      if (signOutMessage != null && mounted) {
+        // The sign-out that put the user here is still inside its grace
+        // period, which silences errors. This is the explanation for that
+        // sign-out, so it has to get through — on a cold start especially,
+        // where it is the first thing the app shows.
+        CustomSnackbar.showError(
+          context,
+          signOutMessage,
+          ignoreSignOutScope: true,
+        );
+      }
+    });
   }
 
   @override
@@ -75,18 +105,33 @@ class _ServerSetupScreenState extends State<ServerSetupScreen>
         context,
         CredentialsScreen(
           url: provider.getFullUrl(),
-          database: provider.database!,
+          database: provider.database ?? '',
           isAddingAccount: widget.isAddingAccount,
+          onDatabaseExpired: (message) =>
+              _showDatabaseExpired(provider, message),
         ),
       ),
     );
   }
 
+  /// The database the user chose has an expired subscription. Nothing the
+  /// sign-in screens can offer helps, so they are closed and the message is
+  /// put in this screen's error line, where another server or database can be
+  /// picked.
+  void _showDatabaseExpired(LoginProvider provider, String message) {
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    Navigator.of(context).popUntil((candidate) => candidate == route);
+    provider.showError(message);
+  }
+
   ///Check if user can proceed to credentials
   bool _canProceedToCredentials(LoginProvider provider) {
+    final hasDatabase =
+        provider.serverPicksDatabase ||
+        (provider.database != null && provider.database!.isNotEmpty);
     return provider.urlController.text.trim().isNotEmpty &&
-        provider.database != null &&
-        provider.database!.isNotEmpty &&
+        hasDatabase &&
         !provider.isLoadingDatabases &&
         provider.urlCheck;
   }
@@ -94,7 +139,22 @@ class _ServerSetupScreenState extends State<ServerSetupScreen>
   @override
   Widget build(BuildContext context) {
     return ChangeNotifierProvider(
-      create: (_) => LoginProvider(),
+      create: (_) {
+        final provider = LoginProvider();
+
+        if (widget.initialUrl != null && widget.initialUrl!.isNotEmpty) {
+          provider.setUrlFromFullUrl(widget.initialUrl!);
+
+          if (widget.initialDatabase != null &&
+              widget.initialDatabase!.isNotEmpty) {
+            provider.setDatabase(widget.initialDatabase);
+            if (provider.isValidUrl(provider.urlController.text)) {
+              Future.microtask(() => provider.fetchDatabaseList());
+            }
+          }
+        }
+        return provider;
+      },
       child: Consumer<LoginProvider>(
         builder: (context, provider, child) {
           /// Handle database field animation
@@ -304,6 +364,11 @@ class _ServerSetupScreenState extends State<ServerSetupScreen>
                                             provider.isLoadingDatabases)
                                         ? null
                                         : (val) {
+                                            // The message was about the
+                                            // database just left. Cleared on
+                                            // the provider too, or the sync
+                                            // above puts it straight back.
+                                            provider.errorMessage = null;
                                             provider.setDatabase(val);
                                             setState(() {
                                               dbHasError =

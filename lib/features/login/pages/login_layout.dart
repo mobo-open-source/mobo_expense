@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'dart:async';
 import 'dart:math' as math;
+import 'package:mobo_expenses/shared/widgets/loaders/app_loading.dart';
 
 class LoginLayout extends StatelessWidget {
   final String title;
@@ -846,14 +847,7 @@ class _LoginUrlTextFieldState extends State<LoginUrlTextField> {
             : widget.isLoading
             ? Padding(
                 padding: const EdgeInsets.all(12.0),
-                child: SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    valueColor: AlwaysStoppedAnimation<Color>(Colors.black54),
-                  ),
-                ),
+                child: AppSpinner(size: 16, color: Colors.black54),
               )
             : null,
         border: OutlineInputBorder(

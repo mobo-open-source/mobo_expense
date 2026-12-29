@@ -32,6 +32,7 @@ void main() {
       () => expenseProvider.gettingSearchedExpense(
         any(),
         admin: any(named: 'admin'),
+        filter: any(named: 'filter'),
         reset: any(named: 'reset'),
       ),
     ).thenAnswer((_) async {});

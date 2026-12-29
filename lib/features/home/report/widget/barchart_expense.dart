@@ -1,3 +1,5 @@
+import 'chart_labels.dart';
+
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -20,10 +22,10 @@ Widget barChartExpense(
   double yInterval = maxY / 4;
   if (yInterval <= 0) yInterval = 1;
 
-  String shortLabel(String name) {
-    if (name.split(' ').first.length <= 8) return name.split(' ').first;
-    return '${name.split(' ').first.substring(0, 8)}..';
-  }
+  final labels = uniqueChartLabels([
+    for (final d in data) d.month.replaceAll("2026", "").trim(),
+  ]);
+  String shortLabel(String l) => l.length <= 10 ? l : '${l.substring(0, 9)}..';
 
   return Container(
     width: double.infinity,
@@ -68,9 +70,7 @@ Widget barChartExpense(
                         if (index < 0 || index >= data.length) {
                           return const SizedBox.shrink();
                         }
-                        final dep = shortLabel(
-                          data[index].month.replaceAll("2026", "").trim(),
-                        );
+                        final dep = shortLabel(labels[index]);
                         return SideTitleWidget(
                           meta: meta,
                           child: Text(

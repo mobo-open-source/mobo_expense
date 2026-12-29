@@ -38,6 +38,7 @@ void main() {
       () => expenseProvider.gettingSearchedExpense(
         any(),
         admin: any(named: 'admin'),
+        filter: any(named: 'filter'),
         reset: any(named: 'reset'),
       ),
     ).thenAnswer((_) async {});
@@ -200,7 +201,12 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 5));
 
-    verify(() => expenseProvider.buttonAction(any(), any(), any())).called(1);
+    // Approving goes through approveAction, which hands back Odoo's
+    // duplicate-confirmation wizard when there is one instead of reporting a
+    // success that never happened.
+    verify(
+      () => expenseProvider.approveAction('action_approve', 'hr.expense', 1),
+    ).called(1);
   });
 
   testWidgets("Finding refuse in Detail page in submitted state", (
@@ -278,7 +284,7 @@ void main() {
 
     await tester.tap(refuse);
     await tester.pump();
-    expect(find.text('Submit refuse?'), findsOneWidget);
+    expect(find.text('Submit Refuse?'), findsOneWidget);
 
     final susccess = find.byKey(Key("Success"));
     final fail = find.byKey(Key("fail"));
@@ -388,7 +394,7 @@ void main() {
     await tester.tap(reset);
     await tester.pump();
 
-    expect(find.text("reset"), findsWidgets);
+    expect(find.text("Submit Reset?"), findsWidgets);
 
     final susccess = find.byKey(Key("Success"));
     final fail = find.byKey(Key("fail"));
